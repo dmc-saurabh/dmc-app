@@ -1,6 +1,5 @@
 
 import { useEffect, useState } from 'react'
-import './VendorRegistrationForm.css'
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
@@ -30,28 +29,28 @@ function DocumentPreview({ file, onClose }) {
 
   return (
     <div
-      className="vendor-document-preview-backdrop"
+      className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/70 p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
       <section
-        className="vendor-document-preview"
+        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-card shadow-xl"
         role="dialog"
         aria-modal="true"
         aria-label={`Preview ${file.name}`}
       >
-        <div className="vendor-document-preview-heading">
-          <strong>{file.name}</strong>
-          <button type="button" onClick={onClose} aria-label="Close preview">
+        <div className="flex items-center justify-between gap-4 border-b border-border p-4">
+          <strong className="truncate">{file.name}</strong>
+          <button className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted" type="button" onClick={onClose} aria-label="Close preview">
             Close
           </button>
         </div>
         {previewUrl &&
           (isPdf ? (
-            <iframe src={previewUrl} title={`Preview of ${file.name}`} />
+            <iframe className="min-h-[65vh] w-full" src={previewUrl} title={`Preview of ${file.name}`} />
           ) : (
-            <img src={previewUrl} alt={`Preview of ${file.name}`} />
+            <img className="max-h-[75vh] w-full object-contain" src={previewUrl} alt={`Preview of ${file.name}`} />
           ))}
       </section>
     </div>
@@ -636,46 +635,42 @@ export default function VendorRegistrationForm({
   // Success screen
   if (success) {
     return (
-      <div className="vendor-registration-success">
-        <div className="success-icon">✓</div>
-        <h2>Registration submitted successfully!</h2>
-        <p>Your vendor details have been received.</p>
+      <div className="mx-auto max-w-xl rounded-2xl border border-emerald-200 bg-emerald-50 p-8 text-center">
+        <div className="mx-auto mb-4 grid size-12 place-items-center rounded-full bg-emerald-600 text-2xl text-white">✓</div>
+        <h2 className="text-xl font-semibold text-emerald-900">Registration submitted successfully!</h2>
+        <p className="mt-2 text-sm text-emerald-800">Your vendor details have been received.</p>
       </div>
     )
   }
 
   return (
     <form
-      className="vendor-registration-form"
+      className="space-y-5"
       onSubmit={handleSubmit}
       noValidate
     >
       {formSections.map((section) => (
         <fieldset
-          className="vendor-form-section"
+          className="rounded-xl border border-border bg-card p-5 shadow-sm"
           key={section.title}
         >
-          <legend>{section.title}</legend>
+          <legend className="px-2 text-base font-semibold">{section.title}</legend>
 
-          <div className="vendor-form-grid">
+          <div className="grid gap-4 md:grid-cols-2">
             {section.fields.map((field) => {
               const fieldError =
                 touched[field.name] && errors[field.name]
 
               return (
                 <div
-                  className={`vendor-form-group ${
-                    fieldError ? 'has-error' : ''
-                  }${
-                    field.type === 'textarea'
-                      ? ' vendor-form-group-wide'
-                      : ''
+                  className={`grid gap-1.5 text-sm font-medium ${
+                    field.type === 'textarea' ? 'md:col-span-2' : ''
                   }`}
                   key={field.name}
                 >
                   <label htmlFor={field.name}>
                     {field.label}
-                    {field.required && <span> *</span>}
+                    {field.required && <span className="text-red-600"> *</span>}
                   </label>
 
                   {field.type === 'file' ? (
@@ -686,16 +681,16 @@ export default function VendorRegistrationForm({
                         type="file"
                         accept={field.accept}
                         onChange={handleChange}
-                        className="vendor-document-input"
+                        className="sr-only"
                       />
-                      <div className="vendor-document-control">
-                        <span className="vendor-document-name">
+                      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-input px-3 py-2">
+                        <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
                           {documents[field.name]?.name || 'No file selected'}
                         </span>
                         {documents[field.name] && (
                           <button
                             type="button"
-                            className="vendor-document-view"
+                            className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted"
                             onClick={() =>
                               setPreviewDocument(documents[field.name])
                             }
@@ -704,7 +699,7 @@ export default function VendorRegistrationForm({
                           </button>
                         )}
                         <label
-                          className="vendor-document-upload"
+                          className="cursor-pointer rounded-md bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80"
                           htmlFor={field.name}
                         >
                           {documents[field.name] ? 'Re-upload' : 'Upload'}
@@ -718,6 +713,7 @@ export default function VendorRegistrationForm({
                       value={formData[field.name] || ''}
                       onChange={handleChange}
                       onBlur={handleBlur}
+                      className="rounded-lg border border-input bg-card px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
                     >
                       <option value="">
                         Select {field.label}
@@ -737,6 +733,7 @@ export default function VendorRegistrationForm({
                       onChange={handleChange}
                       onBlur={handleBlur}
                       rows={3}
+                      className="min-h-24 rounded-lg border border-input bg-card px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
                     />
                   ) : (
                     <input
@@ -760,11 +757,12 @@ export default function VendorRegistrationForm({
                                 : undefined
                       }
                       readOnly={field.readOnly || false}
+                      className="rounded-lg border border-input bg-card px-3 py-2 outline-none focus:ring-2 focus:ring-ring read-only:bg-muted"
                     />
                   )}
 
                   {fieldError && (
-                    <small className="vendor-field-error">
+                    <small className="text-xs font-medium text-red-600">
                       {errors[field.name]}
                     </small>
                   )}
@@ -776,15 +774,15 @@ export default function VendorRegistrationForm({
       ))}
 
       {error && (
-        <div className="invite-message invite-message-error">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
         </div>
       )}
 
-      <div className="vendor-form-actions">
+      <div className="flex justify-end">
         <button
           type="submit"
-          className="invite-submit-btn"
+          className="rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-white transition hover:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-60"
           disabled={submitting}
         >
           {submitting ? 'Submitting...' : 'Submit Registration'}

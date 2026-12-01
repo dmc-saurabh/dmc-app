@@ -6,7 +6,6 @@ import {
   ShieldCheck,
   Cookie,
   CircleX,
-  Plus,
 } from 'lucide-react'
 
 import {
@@ -23,8 +22,6 @@ import StatsCards from '../../../common/StatsCards'
 import Sidebar from '../../layout/Sidebar'
 import ConsentSources from '../components/ConsentSources'
 import QuickActions from '../components/QuickActions'
-
-import './Dashboard.css'
 
 // Dashboard Statistics
 const dashboardCards = [
@@ -67,11 +64,16 @@ export default function Dashboard({ user, onLogout }) {
 
   const [actionMessage, setActionMessage] = useState('')
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
 
   const currentPath = location.pathname
 
   // Active Menu Based on Current URL
-  const activeMenu = menuRoutes[currentPath] || 'Dashboard'
+  const activeMenu = menuRoutes[currentPath] ||
+    (currentPath.startsWith('/dashboard/vendor-registration/')
+      ? 'Vendor Registration'
+      : 'Dashboard')
 
   // Handle Sidebar Menu Change
   const handleMenuChange = () => {
@@ -85,60 +87,54 @@ export default function Dashboard({ user, onLogout }) {
   }
 
   return (
-    <div className="dashboard-layout">
+    <div className="flex min-h-screen bg-background">
 
       {/* Sidebar */}
       <Sidebar
         activeMenu={activeMenu}
         onMenuChange={handleMenuChange}
+        open={sidebarOpen}
+        onOpenChange={setSidebarOpen}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((isCollapsed) => !isCollapsed)}
+        user={user}
+        onLogout={onLogout}
       />
 
       {/* Main Content */}
-      <main className="dashboard-main">
+      <main className="flex min-w-0 flex-1 flex-col">
 
         {/* Header */}
         <Header
-          user={user}
-          onLogout={onLogout}
+          sidebarOpen={sidebarOpen}
+          onMenuClick={() => setSidebarOpen((isOpen) => !isOpen)}
           title={
             activeMenu === 'Connectors'
               ? 'Connected Connectors'
               : activeMenu
           }
-          action={
-            activeMenu === 'Vendor Registration' ? (
-              <button
-                type="button"
-                className="header-action-button"
-                onClick={() => setInviteOpen(true)}
-              >
-                <Plus size={16} />
-                <span>New invite</span>
-              </button>
-            ) : null
-          }
         />
 
         {/* Page Content */}
-        <div className="dashboard-content">
+        <div className="flex-1 space-y-6 p-4 sm:p-6 lg:p-8">
 
           {currentPath === '/dashboard' ? (
             <>
               {/* SRS References */}
-              <div className="srs-references">
-                <span className="srs-label">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="mr-1 font-semibold">
                   SRS v0.3 references:
                 </span>
 
-                <span className="srs-tag">
+                <span className="rounded-full bg-secondary px-3 py-1 text-secondary-foreground">
                   Obj. 2.1 Central consent
                 </span>
 
-                <span className="srs-tag">
+                <span className="rounded-full bg-secondary px-3 py-1 text-secondary-foreground">
                   Obj. 2.4 Traceability
                 </span>
 
-                <span className="srs-tag">
+                <span className="rounded-full bg-secondary px-3 py-1 text-secondary-foreground">
                   NFR Monitoring
                 </span>
               </div>
@@ -147,7 +143,7 @@ export default function Dashboard({ user, onLogout }) {
               <StatsCards cards={dashboardCards} />
 
               {/* Dashboard Widgets */}
-              <div className="dashboard-widgets">
+              <div className="grid gap-5 xl:grid-cols-2">
                 <ConsentSources />
 
                 <QuickActions
@@ -157,7 +153,7 @@ export default function Dashboard({ user, onLogout }) {
 
               {/* Quick Action Feedback */}
               {actionMessage && (
-                <div className="dashboard-message">
+                <div className="rounded-lg border border-primary/20 bg-secondary px-4 py-3 text-sm text-secondary-foreground">
                   {actionMessage}
                 </div>
               )}
@@ -167,6 +163,7 @@ export default function Dashboard({ user, onLogout }) {
               context={{
                 inviteOpen,
                 setInviteOpen,
+                user,
               }}
             />
           )}

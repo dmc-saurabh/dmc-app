@@ -1,6 +1,4 @@
 
-import { useState } from 'react'
-
 import {
   BrowserRouter,
   Routes,
@@ -9,7 +7,7 @@ import {
 } from 'react-router-dom'
 
 // Auth
-import Login from './components/features/auth/pages/Login'
+import Login from './pages/admin-pages/Login'
 
 // Dashboard Layout
 import Dashboard from './components/admin/dashboard/pages/Dashboard'
@@ -19,43 +17,46 @@ import CustomerList from './components/admin/dashboard/components/customer/Custo
 import VendorRegistration from './components/admin/dashboard/components/vendor/VendorRegistration'
 import ConnectorInventory from './components/admin/dashboard/components/ConnectorInventory'
 
-import VendorInvitePage from './components/features/vendor/pages/VendorInvitePage'
-import Signup from './components/features/auth/pages/Signup'
+import VendorInvitePage from './pages/vendor-pages/VendorInvitePage'
+import VendorLogin from './pages/vendor-pages/VendorLogin'
+import VendorPortal from './pages/vendor-pages/VendorPortal'
+import Signup from './pages/business-pages/Signup'
+import { AuthProvider } from './context/AuthProvider'
+import useAuth from './hooks/useAuth'
+import { ToastProvider } from './context/ToastProvider'
+
 // Other Pages (Temporary placeholders)
 function ConsentPage() {
-  return <div className="module-placeholder"><h2>Consent</h2><p>Consent module will be integrated here.</p></div>
+  return <ModulePlaceholder title="Consent" />
 }
 
 function CookieConsentPage() {
-  return <div className="module-placeholder"><h2>Cookie Consent</h2><p>Cookie Consent module will be integrated here.</p></div>
+  return <ModulePlaceholder title="Cookie Consent" />
 }
 
 function EmployeesOnboardingPage() {
-  return <div className="module-placeholder"><h2>Employees Onboarding</h2><p>Employees Onboarding module will be integrated here.</p></div>
+  return <ModulePlaceholder title="Employees Onboarding" />
 }
 
 function AuditTrailPage() {
-  return <div className="module-placeholder"><h2>Audit Trail</h2><p>Audit Trail module will be integrated here.</p></div>
+  return <ModulePlaceholder title="Audit Trail" />
+}
+
+function ModulePlaceholder({ title }) {
+  return (
+    <section className="rounded-xl border border-border bg-card p-8 shadow-soft">
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <p className="mt-2 text-sm text-muted-foreground">
+        This module will be integrated here.
+      </p>
+    </section>
+  )
 }
 
 function App() {
-  const [user, setUser] = useState(null)
-
-  const handleLogin = (loggedInUser) => {
-    setUser(loggedInUser)
-  }
-
-  const handleLogout = () => {
-    setUser(null)
-  }
+  const { user, login, logout } = useAuth()
 
   return (
-    <>
-      <div id="prototype-notice">
-        DMC · Sample-data prototype · Demo OTP: 123456 ·
-        Changes reset on reload · Emails, uploads and connections are simulated
-      </div>
-
       <Routes>
 
         {/* Home Redirect */}
@@ -75,7 +76,7 @@ function App() {
           element={
             user
               ? <Navigate to="/dashboard" replace />
-              : <Login onLogin={handleLogin} />
+              : <Login onLogin={login} />
           }
         />
 
@@ -84,13 +85,16 @@ function App() {
           path="/invite/:token"
           element={<VendorInvitePage />}
         />
+        <Route path="/vendor/login" element={<VendorLogin />} />
+        <Route path="/vendor" element={<VendorPortal />} />
+        <Route path="/vendor/:id" element={<VendorPortal />} />
 
         {/* Protected Dashboard Layout */}
         <Route
           path="/dashboard"
           element={
             user
-              ? <Dashboard user={user} onLogout={handleLogout} />
+              ? <Dashboard user={user} onLogout={logout} />
               : <Navigate to="/login" replace />
           }
         >
@@ -127,6 +131,10 @@ function App() {
             path="vendor-registration"
             element={<VendorRegistration />}
           />
+          <Route
+            path="vendor-registration/:inviteId"
+            element={<VendorRegistration />}
+          />
 
           {/* Connectors */}
           <Route
@@ -149,14 +157,17 @@ function App() {
         />
 
       </Routes>
-    </>
   )
 }
 
 export default function AppWrapper() {
   return (
     <BrowserRouter>
-      <App />
+      <AuthProvider>
+        <ToastProvider>
+          <App />
+        </ToastProvider>
+      </AuthProvider>
     </BrowserRouter>
   )
 }

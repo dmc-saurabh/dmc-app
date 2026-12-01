@@ -1,6 +1,5 @@
 
 import { Activity } from 'lucide-react'
-import './ConsentSources.css'
 
 const sources = [
   { name: 'Store POS', value: 39 },
@@ -13,30 +12,30 @@ const sources = [
 
 export default function ConsentSources() {
   return (
-    <section className="consent-card">
+    <section className="rounded-xl border border-border bg-card p-5 shadow-soft">
 
-      <div className="section-heading">
+      <div className="flex items-center justify-between gap-3">
 
-        <h2>Consent events by source</h2>
+        <h2 className="text-lg font-semibold">Consent events by source</h2>
 
-        <Activity size={22} />
+        <Activity size={22} className="text-primary" />
 
       </div>
 
-      <div className="source-list">
+      <div className="mt-5 space-y-4">
 
         {sources.map((source) => (
 
-          <div className="source-row" key={source.name}>
+          <div className="grid grid-cols-[minmax(7rem,1fr)_2fr_auto] items-center gap-3" key={source.name}>
 
-            <span className="source-name">
+            <span className="truncate text-sm text-muted-foreground">
               {source.name}
             </span>
 
-            <div className="source-track">
+            <div className="h-2 overflow-hidden rounded-full bg-muted">
 
               <div
-                className="source-progress"
+                className="h-full rounded-full bg-primary"
                 style={{
                   width: `${(source.value / 40) * 100}%`,
                 }}
@@ -44,7 +43,7 @@ export default function ConsentSources() {
 
             </div>
 
-            <strong className="source-value">
+            <strong className="min-w-7 text-right text-sm tabular-nums">
               {source.value}
             </strong>
 

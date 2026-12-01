@@ -9,7 +9,6 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import './ConnectorInventory.css'
 
 const connectors = [
   {
@@ -81,38 +80,40 @@ export default function ConnectorInventory() {
   }, [query, statusFilter])
 
   return (
-    <div className="connector-page">
-      <section className="connector-summary" aria-label="Connector summary">
+    <div className="space-y-5">
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Connector summary">
         {summaryCards.map(({ title, value, icon: Icon }) => (
-          <article className="connector-summary-card" key={title}>
-            <div className="connector-summary-label">
+          <article className="rounded-xl border border-border bg-card p-5 shadow-soft" key={title}>
+            <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
               <span>{title}</span>
-              <Icon size={20} aria-hidden="true" />
+              <Icon size={20} className="text-primary" aria-hidden="true" />
             </div>
-            <strong>{value}</strong>
+            <strong className="mt-3 block text-2xl font-bold text-foreground">{value}</strong>
           </article>
         ))}
       </section>
 
-      <section className="connector-inventory">
-        <div className="connector-inventory-heading">
-          <h2>Connector inventory</h2>
-          <div className="connector-filters">
-            <label className="connector-search">
+      <section className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+        <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-lg font-semibold">Connector inventory</h2>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <label className="flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
               <Search size={17} aria-hidden="true" />
-              <span className="connector-visually-hidden">Search connectors</span>
+              <span className="sr-only">Search connectors</span>
               <input
                 type="search"
                 placeholder="Search connectors"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                className="min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
               />
             </label>
-            <label className="connector-status-filter">
-              <span className="connector-visually-hidden">Filter by status</span>
+            <label className="rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus-within:ring-2 focus-within:ring-ring">
+              <span className="sr-only">Filter by status</span>
               <select
                 value={statusFilter}
                 onChange={(event) => setStatusFilter(event.target.value)}
+                className="w-full bg-transparent outline-none"
               >
                 <option>All statuses</option>
                 <option>Connected</option>
@@ -122,33 +123,35 @@ export default function ConnectorInventory() {
           </div>
         </div>
 
-        <div className="connector-table-scroll">
-          <table className="connector-table">
-            <thead>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left text-sm">
+            <thead className="bg-muted text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th scope="col">Connector / Account</th>
                 <th scope="col">Status</th>
                 <th scope="col">Last successful sync</th>
                 <th scope="col">Records</th>
                 <th scope="col">Frequency</th>
-                <th scope="col"><span className="connector-visually-hidden">Details</span></th>
+                <th className="px-4 py-3"><span className="sr-only">Details</span></th>
               </tr>
             </thead>
             <tbody>
               {filteredConnectors.map((connector) => (
-                <tr key={connector.name}>
-                  <td>
-                    <div className="connector-name-cell">
-                      <span className="connector-icon"><Plug size={18} /></span>
-                      <span>
-                        <strong>{connector.name}</strong>
-                        <small>{connector.account}</small>
+                <tr className="border-t border-border" key={connector.name}>
+                  <td className="px-4 py-4">
+                    <div className="flex items-center gap-3">
+                      <span className="flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground"><Plug size={18} /></span>
+                      <span className="min-w-0">
+                        <strong className="block">{connector.name}</strong>
+                        <small className="mt-1 block text-muted-foreground">{connector.account}</small>
                       </span>
                     </div>
                   </td>
                   <td>
                     <span
-                      className={`connector-status connector-status-${connector.status === 'Connected' ? 'connected' : 'attention'}`}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+                        connector.status === 'Connected' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                      }`}
                     >
                       {connector.status === 'Connected'
                         ? <CheckCircle2 size={14} />
@@ -157,12 +160,12 @@ export default function ConnectorInventory() {
                     </span>
                   </td>
                   <td>{connector.lastSync}</td>
-                  <td className="connector-record-count">{connector.records}</td>
-                  <td>{connector.frequency}</td>
-                  <td>
+                  <td className="px-4 py-4 tabular-nums">{connector.records}</td>
+                  <td className="px-4 py-4 text-muted-foreground">{connector.frequency}</td>
+                  <td className="px-4 py-4">
                     <button
                       type="button"
-                      className="connector-details-button"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs font-medium transition hover:bg-muted"
                       onClick={() => setSelectedConnector(connector)}
                     >
                       <Info size={16} />
@@ -173,7 +176,7 @@ export default function ConnectorInventory() {
               ))}
               {filteredConnectors.length === 0 && (
                 <tr>
-                  <td className="connector-empty-state" colSpan={6}>
+                  <td className="px-4 py-12 text-center text-muted-foreground" colSpan={6}>
                     No connectors match your search.
                   </td>
                 </tr>
@@ -185,19 +188,19 @@ export default function ConnectorInventory() {
 
       {selectedConnector && (
         <div
-          className="connector-dialog-backdrop"
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setSelectedConnector(null)
           }}
         >
           <section
-            className="connector-dialog"
+            className="w-full max-w-lg rounded-xl bg-card p-5 shadow-xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="connector-dialog-title"
           >
-            <div className="connector-dialog-heading">
-              <h2 id="connector-dialog-title">{selectedConnector.name}</h2>
+            <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
+              <h2 className="text-lg font-semibold" id="connector-dialog-title">{selectedConnector.name}</h2>
               <button
                 type="button"
                 onClick={() => setSelectedConnector(null)}
@@ -206,12 +209,12 @@ export default function ConnectorInventory() {
                 <X size={18} />
               </button>
             </div>
-            <dl>
-              <div><dt>Account</dt><dd>{selectedConnector.account}</dd></div>
-              <div><dt>Status</dt><dd>{selectedConnector.status}</dd></div>
-              <div><dt>Last successful sync</dt><dd>{selectedConnector.lastSync}</dd></div>
-              <div><dt>Records</dt><dd>{selectedConnector.records}</dd></div>
-              <div><dt>Frequency</dt><dd>{selectedConnector.frequency}</dd></div>
+            <dl className="mt-4 space-y-3 text-sm">
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Account</dt><dd>{selectedConnector.account}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Status</dt><dd>{selectedConnector.status}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Last successful sync</dt><dd>{selectedConnector.lastSync}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Records</dt><dd>{selectedConnector.records}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Frequency</dt><dd>{selectedConnector.frequency}</dd></div>
             </dl>
           </section>
         </div>

@@ -1,6 +1,5 @@
 
 import { ArrowRight } from 'lucide-react'
-import './QuickActions.css'
 
 const actions = [
   'Connected connectors',
@@ -16,11 +15,11 @@ export default function QuickActions({ onAction }) {
   }
 
   return (
-    <section className="quick-actions-card">
+    <section className="rounded-xl border border-border bg-card p-5 shadow-soft">
 
-      <h2>Quick actions</h2>
+      <h2 className="text-lg font-semibold">Quick actions</h2>
 
-      <div className="quick-actions-list">
+      <div className="mt-4 flex flex-col divide-y divide-border">
 
         {actions.map((action) => (
 
@@ -28,12 +27,12 @@ export default function QuickActions({ onAction }) {
             type="button"
             key={action}
             onClick={() => handleAction(action)}
-            className="quick-action-button"
+            className="flex items-center justify-between gap-3 py-4 text-left text-sm font-medium transition-colors hover:text-primary"
           >
 
             <span>{action}</span>
 
-            <ArrowRight size={20} />
+            <ArrowRight size={18} />
 
           </button>
 
