@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import VendorAorfWizard from './VendorAorfWizard'
 import {
+  clearVendorInvitationSession,
   readVendorInvitationSession,
   saveVendorInvitationSession,
 } from '../../config/vendorSession'
@@ -46,6 +47,15 @@ export default function VendorInvitePage() {
     setVendorSession({ invitationToken: token, accessToken })
   }
 
+  const logoutVendor = () => {
+    clearVendorInvitationSession(token)
+    setVendorSession({ invitationToken: token, accessToken: '' })
+    setOtpSent(false)
+    setOtp('')
+    setError('')
+    setSuccess('You have signed out. Verify your email to access this registration again.')
+  }
+
   useEffect(() => {
     const controller = new AbortController()
     const loadInvitation = async () => {
@@ -70,6 +80,38 @@ export default function VendorInvitePage() {
     loadInvitation()
     return () => controller.abort()
   }, [token])
+
+  useEffect(() => {
+    if (
+      !invitation?.expiresAt ||
+      !['Pending', 'In Process', 'OTP Verified', 'Correction Required']
+        .includes(invitation.status)
+    ) return undefined
+
+    const expiresAt = Date.parse(invitation.expiresAt)
+    if (!Number.isFinite(expiresAt)) return undefined
+
+    let timeout
+    const markExpiredWhenDue = () => {
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 0) {
+        setInvitation((current) => current
+          ? { ...current, status: 'Expired' }
+          : current)
+        return
+      }
+      timeout = window.setTimeout(
+        markExpiredWhenDue,
+        Math.min(remaining, 2_147_000_000)
+      )
+    }
+
+    timeout = window.setTimeout(
+      markExpiredWhenDue,
+      Math.min(Math.max(expiresAt - Date.now(), 0), 2_147_000_000)
+    )
+    return () => window.clearTimeout(timeout)
+  }, [invitation?.expiresAt, invitation?.status])
 
   const sendOtp = async (event) => {
     event.preventDefault()
@@ -109,10 +151,19 @@ export default function VendorInvitePage() {
           body: JSON.stringify({ email, otp }),
         }
       )
+      if (result.invitationStatus) {
+        setInvitation((current) => ({
+          ...current,
+          status: result.invitationStatus,
+          expiresAt: result.expiresAt || current?.expiresAt,
+        }))
+      }
       if (result.accessToken) {
         setVendorToken(result.accessToken)
         setOtpSent(false)
-        setSuccess('Email verified. Your registration is ready to continue.')
+        setSuccess(result.invitationStatus === 'Expired'
+          ? 'Email verified. Your saved registration is available in view-only mode.'
+          : 'Email verified. Your registration is ready to continue.')
         return
       }
       if (!result.registrationToken) {
@@ -120,7 +171,9 @@ export default function VendorInvitePage() {
       }
       setVendorToken(result.registrationToken)
       setOtpSent(false)
-      setSuccess('Email verified. Your registration is ready to continue.')
+      setSuccess(result.invitationStatus === 'Expired'
+        ? 'Email verified. Your saved registration is available in view-only mode.'
+        : 'Email verified. Your registration is ready to continue.')
     } catch (requestError) {
       setError(requestError.message || 'Unable to verify the code.')
     } finally {
@@ -135,6 +188,7 @@ export default function VendorInvitePage() {
         email={email}
         registrationToken={vendorToken}
         invitation={{ ...invitation, email }}
+        onLogout={logoutVendor}
       />
     )
   }

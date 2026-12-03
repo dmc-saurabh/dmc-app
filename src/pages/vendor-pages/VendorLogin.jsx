@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, LockKeyhole } from 'lucide-react'
 import { saveVendorSession } from '../../config/vendorSession'
+import { authenticatedFetch } from '../../config/authenticatedFetch'
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
@@ -48,7 +49,7 @@ export default function VendorLogin() {
       }
       saveVendorSession(session)
 
-      const invitationResponse = await fetch(
+      const invitationResponse = await authenticatedFetch(
         `${API_BASE_URL}/vendor/auth/invitations`,
         { headers: { Authorization: `Bearer ${session.accessToken}` } }
       )

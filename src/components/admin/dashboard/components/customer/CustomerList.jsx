@@ -1,5 +1,6 @@
 
 import { useState } from 'react'
+import Select from '../../../../common/Select'
 
 const initialCustomers = [
   {
@@ -302,21 +303,19 @@ export default function CustomerList() {
               </div>
 
               <div className="grid gap-1.5 text-sm font-medium">
-                <label>Store *</label>
-                <select
+                <label htmlFor="store">Store *</label>
+                <Select
+                  id="store"
                   name="store"
                   value={formData.store}
-                  onChange={handleChange}
-                  className="rounded-lg border border-input px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
-                >
-                  <option value="">Select Store</option>
-                  <option value="Jaipur - MI Road">
-                    Jaipur - MI Road
-                  </option>
-                  <option value="Ahmedabad - CG Road">
-                    Ahmedabad - CG Road
-                  </option>
-                </select>
+                  onChange={(value) => handleChange({
+                    target: { name: 'store', value },
+                  })}
+                  options={['Jaipur - MI Road', 'Ahmedabad - CG Road']}
+                  placeholder="Select Store"
+                  invalid={Boolean(errors.store)}
+                  className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                />
                 {errors.store && (
                   <span className="text-xs text-red-600">{errors.store}</span>
                 )}

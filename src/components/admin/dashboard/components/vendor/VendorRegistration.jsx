@@ -1,15 +1,16 @@
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  ChevronDown,
   Check,
   Download,
   Eye,
-  ExternalLink,
   FileText,
   Flag,
-  Image as ImageIcon,
+  ListFilter,
   RefreshCw,
   Search,
   Copy,
@@ -18,10 +19,14 @@ import {
 
 import { validateVendorRegistration } from './validation'
 import useToast from '../../../../../hooks/useToast'
+import Select from '../../../../common/Select'
+import DocumentPreview from '../../../../common/DocumentPreview'
+import { authenticatedFetch } from '../../../../../config/authenticatedFetch'
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
 ).replace(/\/+$/, '')
+const COUNTRIES_API_URL = 'https://countries.dev'
 const reviewDraftStorageKey = 'dmc-aorf-review-drafts'
 const minExpiryDate = formatShortDate(new Date())
 const maxExpiryDate = new Date(
@@ -29,6 +34,19 @@ const maxExpiryDate = new Date(
 ).toISOString().slice(0, 10)
 const requestInputClass =
   'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm'
+const submittedInvitationStatuses = new Set([
+  'Under Review',
+  'Completed',
+  'ERP Pending',
+  'ERP Failed',
+  'Vendor Created',
+])
+const reviewListPageSize = 5
+const verifiedInvitationStatuses = new Set([
+  'ERP Pending',
+  'ERP Failed',
+  'Vendor Created',
+])
 
 const requestDocumentOptions = {
   Domestic: [
@@ -145,6 +163,206 @@ function getDefaultExpiryDate() {
   return `${values.year}-${values.month}-${values.day}`
 }
 
+function normalizeLocationValue(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^(state|province|region|territory) of\s+/i, '')
+    .trim()
+    .toLowerCase()
+}
+
+function AddressConsistencyAlert({ details }) {
+  const countryName = String(details.country || '').trim()
+  const postalCode = String(details.postalCode || '').trim()
+  const registeredAddress = String(details.registeredAddress || '').trim()
+  const city = String(details.city || '').trim()
+  const stateRegion = String(details.stateRegion || '').trim()
+  const phoneCountryCode = String(details.countryCode || '').replace(/\D/g, '')
+  const lookupKey = [
+    countryName,
+    postalCode,
+    registeredAddress,
+    city,
+    stateRegion,
+    phoneCountryCode,
+  ].join('|')
+  const [verification, setVerification] = useState(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const verifyAddress = async () => {
+      if (!countryName || !postalCode) {
+        setVerification({
+          key: lookupKey,
+          status: 'warning',
+          message: 'Country or postal code is missing, so the address could not be verified.',
+        })
+        return
+      }
+
+      setVerification({
+        key: lookupKey,
+        status: 'loading',
+        message: 'Checking the submitted address against the postal code…',
+      })
+
+      try {
+        const countriesResponse = await fetch(
+          `${COUNTRIES_API_URL}/countries?fields=name,alpha2Code,callingCodes&limit=300`,
+          { signal: controller.signal }
+        )
+        if (controller.signal.aborted) return
+        if (!countriesResponse.ok) {
+          throw new Error('Country information could not be loaded.')
+        }
+        const countryList = await countriesResponse.json()
+        if (!Array.isArray(countryList)) {
+          throw new Error('Country information was returned in an invalid format.')
+        }
+        const country = countryList.find(
+          (item) => normalizeLocationValue(item.name) === normalizeLocationValue(countryName)
+        )
+        if (!country?.alpha2Code) {
+          throw new Error(`Could not match "${countryName}" to a supported country.`)
+        }
+
+        const postalResponse = await fetch(
+          `${COUNTRIES_API_URL}/postal/${country.alpha2Code}/${encodeURIComponent(postalCode)}`,
+          { signal: controller.signal }
+        )
+        if (controller.signal.aborted) return
+        if (postalResponse.status === 404) {
+          setVerification({
+            key: lookupKey,
+            status: 'warning',
+            message: `Postal code ${postalCode} was not found for ${countryName}. Verify the submitted address before approval.`,
+          })
+          return
+        }
+        if (!postalResponse.ok) {
+          throw new Error('Postal-code verification is currently unavailable.')
+        }
+        const places = await postalResponse.json()
+        if (!Array.isArray(places) || places.length === 0) {
+          setVerification({
+            key: lookupKey,
+            status: 'warning',
+            message: `No location was found for postal code ${postalCode} in ${countryName}. Verify the submitted address before approval.`,
+          })
+          return
+        }
+        if (controller.signal.aborted) return
+
+        const expectedCities = places
+          .map((place) => String(place.placeName || '').trim())
+          .filter(Boolean)
+        const expectedRegions = places
+          .map((place) => String(place.admin1?.name || '').trim())
+          .filter(Boolean)
+        const expectedLocations = [...new Set(
+          places
+            .map((place) => [place.placeName, place.admin1?.name].filter(Boolean).join(', '))
+            .filter(Boolean)
+        )]
+        const warnings = []
+
+        if (!registeredAddress) {
+          warnings.push('Registered address is missing.')
+        }
+        if (!city) {
+          warnings.push('City is missing.')
+        } else if (!expectedCities.some(
+          (expectedCity) => normalizeLocationValue(expectedCity) === normalizeLocationValue(city)
+        )) {
+          warnings.push(`Submitted city "${city}" does not match the postal-code location.`)
+        }
+
+        if (!stateRegion) {
+          warnings.push('State / region is missing.')
+        } else if (!expectedRegions.some(
+          (expectedRegion) => normalizeLocationValue(expectedRegion) === normalizeLocationValue(stateRegion)
+        )) {
+          warnings.push(`Submitted state / region "${stateRegion}" does not match the postal-code location.`)
+        }
+        if (
+          city &&
+          stateRegion &&
+          expectedCities.some(
+            (expectedCity) => normalizeLocationValue(expectedCity) === normalizeLocationValue(city)
+          ) &&
+          expectedRegions.some(
+            (expectedRegion) => normalizeLocationValue(expectedRegion) === normalizeLocationValue(stateRegion)
+          ) &&
+          !places.some((place) =>
+            normalizeLocationValue(place.placeName) === normalizeLocationValue(city) &&
+            normalizeLocationValue(place.admin1?.name) === normalizeLocationValue(stateRegion)
+          )
+        ) {
+          warnings.push('Submitted city and state / region do not appear together for this postal code.')
+        }
+
+        const countryCallingCodes = Array.isArray(country.callingCodes)
+          ? country.callingCodes.map((code) => String(code).replace(/\D/g, ''))
+          : []
+        if (
+          phoneCountryCode &&
+          countryCallingCodes.length > 0 &&
+          !countryCallingCodes.includes(phoneCountryCode)
+        ) {
+          warnings.push(
+            `Phone country code +${phoneCountryCode} differs from ${countryName}'s calling code; confirm the contact number is based elsewhere.`
+          )
+        }
+
+        const locationSummary = expectedLocations.slice(0, 3).join(' / ')
+        setVerification({
+          key: lookupKey,
+          status: warnings.length ? 'warning' : 'success',
+          message: warnings.length
+            ? `${warnings.join(' ')} Postal-code lookup indicates: ${locationSummary || 'location details unavailable'}.`
+            : `Postal code matches the submitted city and state / region: ${locationSummary}.`,
+        })
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setVerification({
+            key: lookupKey,
+            status: 'error',
+            message: `Address consistency could not be checked: ${error.message || 'postal lookup failed.'}`,
+          })
+        }
+      }
+    }
+
+    verifyAddress()
+    return () => controller.abort()
+  }, [countryName, lookupKey, postalCode, registeredAddress, city, stateRegion, phoneCountryCode])
+
+  const result = verification?.key === lookupKey
+    ? verification
+    : { status: 'loading', message: 'Checking the submitted address against the postal code…' }
+  const isSuccess = result.status === 'success'
+  const isLoading = result.status === 'loading'
+
+  return (
+    <div
+      className={`mb-4 rounded-xl border p-3 text-sm ${
+        isSuccess
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+          : isLoading
+            ? 'border-border bg-muted/40 text-muted-foreground'
+            : 'border-amber-300 bg-amber-50 text-amber-950'
+      }`}
+      role={isSuccess || isLoading ? 'status' : 'alert'}
+    >
+      <strong className="block text-xs font-bold uppercase tracking-wide">
+        Address &amp; contact consistency
+      </strong>
+      <p className="mt-1">{result.message}</p>
+    </div>
+  )
+}
+
 // Get Document URL
 function getDocumentUrl(document) {
   const rawUrl =
@@ -241,138 +459,6 @@ function getInvitationDocuments(invitation) {
       }
     })
     .filter((document) => document.url)
-}
-
-// Document Preview
-function VendorDocumentPreview({ document, accessToken, onClose }) {
-  const isImage =
-    document.contentType.startsWith('image/') ||
-    /\.(jpe?g|png|gif|webp)(?:$|[?#])/i.test(document.url)
-
-  const isPdf =
-    document.contentType === 'application/pdf' ||
-    /\.pdf(?:$|[?#])/i.test(document.url)
-  const [previewUrl, setPreviewUrl] = useState('')
-  const [previewError, setPreviewError] = useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let objectUrl = ''
-
-    fetch(document.url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({}))
-          throw new Error(result.message || 'Unable to load this document.')
-        }
-
-        return response.blob()
-      })
-      .then((blob) => {
-        objectUrl = URL.createObjectURL(blob)
-        setPreviewUrl(objectUrl)
-      })
-      .catch((error) => {
-        if (error.name !== 'AbortError') {
-          console.error('Vendor document preview error:', error)
-          setPreviewError(error.message || 'Unable to load this document.')
-        }
-      })
-
-    return () => {
-      controller.abort()
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [accessToken, document.url])
-
-  return (
-    <div
-      className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/70 p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose()
-        }
-      }}
-    >
-      <section
-        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-card shadow-xl"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Preview ${document.label}`}
-      >
-        <header className="flex items-center gap-3 border-b border-border p-4">
-          <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground" aria-hidden="true">
-            {isImage ? <ImageIcon size={20} /> : <FileText size={20} />}
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <span className="block text-[10px] font-semibold tracking-widest text-muted-foreground">DOCUMENT PREVIEW</span>
-            <strong>{document.label}</strong>
-            <span className="block truncate text-xs text-muted-foreground">
-              {document.fileName}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {previewUrl && (
-              <a
-                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted"
-                href={previewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <ExternalLink size={15} aria-hidden="true" />
-                Open original
-              </a>
-            )}
-
-            <button
-              type="button"
-              className="rounded-lg px-3 py-2 hover:bg-muted"
-              onClick={onClose}
-              aria-label="Close preview"
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </header>
-
-        <div className="grid min-h-0 flex-1 place-items-center overflow-auto bg-slate-100 p-4">
-          {previewError ? (
-            <p className="text-sm text-destructive" role="alert">{previewError}</p>
-          ) : !previewUrl ? (
-            <p className="text-sm text-muted-foreground" role="status">Loading document...</p>
-          ) : isImage ? (
-            <img
-              src={previewUrl}
-              alt={document.label}
-              className="max-h-[70vh] max-w-full object-contain"
-            />
-          ) : isPdf ? (
-            <iframe
-              src={previewUrl}
-              title={`Preview of ${document.label}`}
-              className="h-[70vh] w-full"
-            />
-          ) : (
-            <div className="flex flex-col items-center gap-3 rounded-lg bg-card p-6 text-center text-sm text-muted-foreground">
-              <FileText size={38} aria-hidden="true" />
-              <strong>Preview not available</strong>
-              <span>Open the original file to view this format.</span>
-            </div>
-          )}
-        </div>
-
-        <footer className="flex justify-between border-t border-border p-3 text-xs text-muted-foreground">
-          {isPdf ? 'PDF document' : isImage ? 'Image document' : 'Document'}
-          <span>View-only preview</span>
-        </footer>
-      </section>
-    </div>
-  )
 }
 
 // Flatten Registration Data
@@ -710,7 +796,13 @@ export default function VendorRegistration() {
   const [contactName, setContactName] = useState('')
   const [company, setCompany] = useState('')
   const [email, setEmail] = useState('')
-  const [template, setTemplate] = useState('Domestic')
+  const [emailLookup, setEmailLookup] = useState({
+    status: 'idle',
+    invitation: null,
+    invitationLink: '',
+    message: '',
+  })
+  const [template, setTemplate] = useState('')
   const [selectedDocs, setSelectedDocs] = useState([])
   const [expiresOn, setExpiresOn] = useState(getDefaultExpiryDate)
   const [reviewExpiresOn, setReviewExpiresOn] = useState(getDefaultExpiryDate)
@@ -721,10 +813,21 @@ export default function VendorRegistration() {
   const [downloadError, setDownloadError] = useState('')
 
   const [viewingDocument, setViewingDocument] = useState(null)
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false)
+  const filterDropdownRef = useRef(null)
+  const invitationRequestRef = useRef({ id: 0, controller: null })
+  const searchInputRef = useRef(null)
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [activeFilter, setActiveFilter] = useState('In Process + Under Review')
   const [inviteLinks, setInviteLinks] = useState({})
   const [reviewNotes, setReviewNotes] = useState('')
+  const [visibleHistoryCounts, setVisibleHistoryCounts] = useState({})
+  const [visibleCorrectionCounts, setVisibleCorrectionCounts] = useState({})
+  const [visibleDraftFlagCounts, setVisibleDraftFlagCounts] = useState({})
+  const [zohoApprovalState, setZohoApprovalState] = useState(null)
+  const zohoApprovalTimer = useRef(null)
   const [correctionFlagState, setCorrectionFlagState] = useState({
     inviteId: null,
     flags: [],
@@ -737,12 +840,113 @@ export default function VendorRegistration() {
     duplicateCheck: false,
   })
 
+  useEffect(() => () => {
+    if (zohoApprovalTimer.current) {
+      window.clearTimeout(zohoApprovalTimer.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query.trim())
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  useEffect(() => {
+    const normalizedEmail = email.trim().toLowerCase()
+    if (
+      !inviteOpen ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      setEmailLookup({
+        status: 'checking',
+        invitation: null,
+        invitationLink: '',
+        message: '',
+      })
+
+      try {
+        const response = await authenticatedFetch(
+          `${API_BASE_URL}/invitations/check-email?email=${encodeURIComponent(normalizedEmail)}`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: controller.signal,
+          }
+        )
+        const result = await readApiResponse(response)
+        if (!response.ok) {
+          throw new Error(result.message || 'Unable to check this vendor email.')
+        }
+
+        setEmailLookup({
+          status: result.exists ? 'existing' : 'available',
+          invitation: result.invitation || null,
+          invitationLink: result.invitationLink || '',
+          message: '',
+        })
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error('Invitation email check error:', error)
+          setEmailLookup({
+            status: 'error',
+            invitation: null,
+            invitationLink: '',
+            message: error.message || 'Unable to check this vendor email.',
+          })
+        }
+      }
+    }, 350)
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [accessToken, email, inviteOpen])
+
+  useEffect(() => {
+    if (mobileSearchOpen) searchInputRef.current?.focus()
+  }, [mobileSearchOpen])
+
+  useEffect(() => {
+    if (!filterMenuOpen) return undefined
+
+    const closeOnOutsideClick = (event) => {
+      if (!filterDropdownRef.current?.contains(event.target)) {
+        setFilterMenuOpen(false)
+      }
+    }
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setFilterMenuOpen(false)
+    }
+
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [filterMenuOpen])
+
   const [loading, setLoading] = useState(false)
   const [fetchLoading, setFetchLoading] = useState(true)
 
   const activeInvite = inviteId
     ? invites.find((invite) => invite.id === inviteId)
     : null
+  const existingInvite = emailLookup.invitation
+  const existingInviteMessage = verifiedInvitationStatuses.has(existingInvite?.status)
+    ? "This vendor's registration has been submitted and its details have passed verification."
+    : submittedInvitationStatuses.has(existingInvite?.status)
+      ? 'This vendor has already submitted the registration form. It is awaiting review.'
+      : existingInvite?.status === 'Rejected'
+        ? 'A previous request for this email was rejected. Open the existing request to review its history.'
+        : 'An invitation already exists for this email. Reuse its link, or open the request to resend it or extend the expiry date.'
   const correctionFlags = correctionFlagState.inviteId === activeInvite?.id
     ? correctionFlagState.flags
     : []
@@ -787,21 +991,34 @@ export default function VendorRegistration() {
   }, [correctionFlagState, toast])
 
   // Fetch Invitations API
-  const fetchInvitations = useCallback(async (showToast = false) => {
+  const fetchInvitations = useCallback(async (
+    showToast = false,
+    searchValue = debouncedQuery
+  ) => {
+    invitationRequestRef.current.controller?.abort()
+    const requestId = invitationRequestRef.current.id + 1
+    const controller = new AbortController()
+    invitationRequestRef.current = { id: requestId, controller }
+
     try {
       setFetchLoading(true)
       setFetchError('')
 
-      const response = await fetch(
-        `${API_BASE_URL}/invitations`,
+      const searchParams = new URLSearchParams()
+      if (searchValue) searchParams.set('search', searchValue)
+      const searchQuery = searchParams.toString()
+      const response = await authenticatedFetch(
+        `${API_BASE_URL}/invitations${searchQuery ? `?${searchQuery}` : ''}`,
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
+          signal: controller.signal,
         }
       )
 
       const result = await readApiResponse(response)
+      if (requestId !== invitationRequestRef.current.id) return
 
       if (!response.ok) {
         throw new Error(
@@ -884,19 +1101,34 @@ export default function VendorRegistration() {
       ]))
       if (showToast) toast('Associate requests refreshed.', 'success')
     } catch (error) {
+      if (
+        error.name === 'AbortError' ||
+        requestId !== invitationRequestRef.current.id
+      ) return
       console.error('Fetch Invitations Error:', error)
 
       setFetchError(
         error.message || 'Unable to fetch invitations'
       )
     } finally {
-      setFetchLoading(false)
+      if (requestId === invitationRequestRef.current.id) {
+        invitationRequestRef.current = { id: requestId, controller: null }
+        setFetchLoading(false)
+      }
     }
-  }, [accessToken, inviteId, toast])
+  }, [accessToken, debouncedQuery, inviteId, toast])
 
   // Initial API Call
   useEffect(() => {
     fetchInvitations()
+    return () => {
+      const request = invitationRequestRef.current
+      request.controller?.abort()
+      invitationRequestRef.current = {
+        id: request.id + 1,
+        controller: null,
+      }
+    }
   }, [fetchInvitations])
 
   // Close Modal
@@ -909,7 +1141,13 @@ export default function VendorRegistration() {
     setContactName('')
     setCompany('')
     setEmail('')
-    setTemplate('Domestic')
+    setEmailLookup({
+      status: 'idle',
+      invitation: null,
+      invitationLink: '',
+      message: '',
+    })
+    setTemplate('')
     setSelectedDocs([])
     setExpiresOn(getDefaultExpiryDate())
 
@@ -947,10 +1185,20 @@ export default function VendorRegistration() {
       return
     }
 
+    if (emailLookup.status === 'checking') {
+      setApiError('Please wait while we check whether this email already has an invitation.')
+      return
+    }
+
+    if (emailLookup.status === 'existing') {
+      setApiError('An invitation already exists for this email. Use the existing request below.')
+      return
+    }
+
     try {
       setLoading(true)
 
-      const response = await fetch(
+      const response = await authenticatedFetch(
         `${API_BASE_URL}/invitations`,
         {
           method: 'POST',
@@ -972,6 +1220,24 @@ export default function VendorRegistration() {
       const result = await readApiResponse(response)
 
       if (!response.ok) {
+        if (
+          response.status === 409 &&
+          result.code === 'INVITATION_ALREADY_EXISTS'
+        ) {
+          if (!result.invitation) {
+            setApiError(
+              result.message ||
+                'A vendor invitation already exists for this email.'
+            )
+          }
+          setEmailLookup({
+            status: 'existing',
+            invitation: result.invitation || null,
+            invitationLink: result.invitationLink || '',
+            message: '',
+          })
+          return
+        }
         throw new Error(
           result.message || 'Unable to send invitation'
         )
@@ -991,7 +1257,13 @@ export default function VendorRegistration() {
       setContactName('')
       setCompany('')
       setEmail('')
-      setTemplate('Domestic')
+      setEmailLookup({
+        status: 'idle',
+        invitation: null,
+        invitationLink: '',
+        message: '',
+      })
+      setTemplate('')
       setSelectedDocs([])
       setExpiresOn(getDefaultExpiryDate())
       setErrors({})
@@ -1015,9 +1287,15 @@ export default function VendorRegistration() {
 
     setApiError('')
     setLoading(true)
+    if (action === 'approve') {
+      if (zohoApprovalTimer.current) {
+        window.clearTimeout(zohoApprovalTimer.current)
+      }
+      setZohoApprovalState({ status: 'sending' })
+    }
 
     try {
-      const response = await fetch(
+      const response = await authenticatedFetch(
         `${API_BASE_URL}/invitations/${activeInvite.id}/review`,
         {
           method: 'PATCH',
@@ -1056,11 +1334,26 @@ export default function VendorRegistration() {
         duplicateCheck: false,
       })
       await fetchInvitations()
-      toast(result.message || 'Associate request updated.', 'success')
+      if (action === 'approve') {
+        setZohoApprovalState({ status: 'success' })
+        zohoApprovalTimer.current = window.setTimeout(
+          () => setZohoApprovalState(null),
+          2200
+        )
+      } else {
+        toast(result.message || 'Associate request updated.', 'success')
+      }
     } catch (error) {
       console.error('Associate request update error:', error)
-      setApiError(error.message || 'Unable to update associate request.')
-      toast(error.message || 'Unable to update associate request.', 'error')
+      if (action === 'approve') {
+        setZohoApprovalState({
+          status: 'error',
+          message: error.message || 'Unable to share vendor details with Zoho Books.',
+        })
+      } else {
+        setApiError(error.message || 'Unable to update associate request.')
+        toast(error.message || 'Unable to update associate request.', 'error')
+      }
     } finally {
       setLoading(false)
     }
@@ -1078,6 +1371,16 @@ export default function VendorRegistration() {
       toast('Vendor link copied to clipboard.', 'success')
     } catch (error) {
       console.error('Copy invitation link error:', error)
+      toast('Unable to copy the invitation link.', 'error')
+    }
+  }
+
+  const copyExistingInvitationLink = async () => {
+    try {
+      await navigator.clipboard.writeText(emailLookup.invitationLink)
+      toast('Existing vendor link copied to clipboard.', 'success')
+    } catch (error) {
+      console.error('Copy existing invitation link error:', error)
       toast('Unable to copy the invitation link.', 'error')
     }
   }
@@ -1125,10 +1428,17 @@ export default function VendorRegistration() {
       invite.email,
     ].join(' ').toLowerCase()
 
-    return matchesStatus && searchText.includes(query.trim().toLowerCase())
+    return matchesStatus && searchText.includes(debouncedQuery.toLowerCase())
   })
 
   const dialogInvite = activeInvite
+  const visibleHistoryCount =
+    visibleHistoryCounts[dialogInvite?.id] || reviewListPageSize
+  const visibleCorrectionCount =
+    visibleCorrectionCounts[dialogInvite?.id] || reviewListPageSize
+  const visibleDraftFlagCount =
+    visibleDraftFlagCounts[dialogInvite?.id] || reviewListPageSize
+
   const getFieldStep = (fieldKey) => dialogInvite?.steps?.findIndex(
     (step) => Object.prototype.hasOwnProperty.call(step.fields || {}, fieldKey)
   ) + 1
@@ -1195,7 +1505,6 @@ export default function VendorRegistration() {
     ) return null
 
     const flagged = correctionFlags.some((flag) => flag.fieldKey === fieldKey)
-    const editorOpen = editingCorrectionField?.fieldKey === fieldKey
     const correctionCategories = [
       'Incorrect value',
       'Missing information',
@@ -1222,21 +1531,26 @@ export default function VendorRegistration() {
         >
           <Flag size={14} fill={flagged ? 'currentColor' : 'none'} aria-hidden="true" />
         </button>
-        {editorOpen && (
-          <>
-            <button
-              type="button"
-              className="fixed inset-0 z-40 cursor-default bg-transparent"
-              onClick={() => setEditingCorrectionField(null)}
-              aria-label="Close correction popup"
-            />
-            <div
-              className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-border bg-card p-4 text-left shadow-xl"
+        {editingCorrectionField?.fieldKey === fieldKey && createPortal(
+          <div
+            className="fixed inset-0 z-[10000] grid place-items-center overflow-y-auto bg-slate-950/55 p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setEditingCorrectionField(null)
+              }
+            }}
+          >
+            <section
+              className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-3 overflow-y-auto rounded-xl border border-border bg-card p-4 text-left text-foreground shadow-2xl"
               role="dialog"
-              aria-label={`Raise correction for ${label}`}
+              aria-modal="true"
+              aria-labelledby="correction-editor-title"
+              aria-label={`Raise correction for ${editingCorrectionField.label}`}
             >
               <div className="flex items-center justify-between gap-3">
-                <h4 className="text-sm font-semibold">Raise correction</h4>
+                <h4 id="correction-editor-title" className="text-sm font-semibold">
+                  Raise correction · {editingCorrectionField.label}
+                </h4>
                 <button
                   type="button"
                   onClick={() => setEditingCorrectionField(null)}
@@ -1247,18 +1561,20 @@ export default function VendorRegistration() {
                   <X size={15} aria-hidden="true" />
                 </button>
               </div>
-              <label className="grid gap-1.5 text-xs font-medium">
-                Correction type
-                <select
+              <div className="grid gap-1.5 text-xs font-medium">
+                <label htmlFor="correction-category">
+                  Correction type
+                </label>
+                <Select
+                  id="correction-category"
+                  name="correctionCategory"
                   value={editingCorrectionField.category}
-                  onChange={(event) => updateCorrectionEditor({ category: event.target.value })}
-                  className="rounded-lg border border-input bg-card px-3 py-2 text-sm"
-                >
-                  {correctionCategories.map((item) => (
-                    <option key={item} value={item}>{item}</option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(value) => updateCorrectionEditor({ category: value })}
+                  options={correctionCategories}
+                  portal
+                  className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
+                />
+              </div>
               <label className="grid gap-1.5 text-xs font-medium">
                 Comment visible to vendor
                 <textarea
@@ -1288,15 +1604,16 @@ export default function VendorRegistration() {
                 {flagged && (
                   <button
                     type="button"
-                    onClick={() => removeCorrectionFlag(fieldKey)}
+                    onClick={() => removeCorrectionFlag(editingCorrectionField.fieldKey)}
                     className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted"
                   >
                     Remove
                   </button>
                 )}
               </div>
-            </div>
-          </>
+            </section>
+          </div>,
+          window.document.body
         )}
       </div>
     )
@@ -1335,6 +1652,12 @@ export default function VendorRegistration() {
             Last round: <strong>{previousCorrection.category}</strong> — {previousCorrection.comment}
             <br />
             {previousCorrection.status === 'addressed' ? 'Vendor resubmitted this section.' : 'Not changed by vendor.'}
+            {previousCorrection.vendorReply && (
+              <>
+                <br />
+                <strong>Vendor response:</strong> {previousCorrection.vendorReply}
+              </>
+            )}
           </p>
         )}
       </div>
@@ -1397,72 +1720,119 @@ export default function VendorRegistration() {
       <div className="w-full min-w-0">
       {!inviteId && (
         <>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">My AORF requests</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Invite associates, track their registration and ERP creation.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-white shadow-soft transition hover:bg-primary-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => setInviteOpen(true)}
-        >
-          <span aria-hidden="true" className="text-xl leading-none">+</span>
-          Associate Registration Request
-        </button>
-      </div>
-
-      <div className="mb-5 flex flex-wrap gap-2">
-        {filterOptions.map((filter) => (
+      <section className="relative flex min-h-screen w-full min-w-0 flex-col overflow-visible rounded-2xl border border-border bg-card shadow-soft">
+        <div className="relative @container flex flex-nowrap items-center justify-between gap-2 border-b border-border px-5 py-4">
           <button
             type="button"
-            key={filter}
-            onClick={() => setActiveFilter(filter)}
-            aria-pressed={activeFilter === filter}
-            className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition ${
-              activeFilter === filter
-                ? 'border-primary bg-primary text-white'
-                : 'border-border bg-card text-foreground hover:bg-muted'
-            }`}
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted sm:hidden"
+            onClick={() => setMobileSearchOpen((open) => !open)}
+            aria-label={mobileSearchOpen ? 'Close search' : 'Open search'}
+            aria-expanded={mobileSearchOpen}
           >
-            {filter}
-            <span className={activeFilter === filter ? 'text-white/80' : 'text-muted-foreground'}>
-              {getStatusCount(filter)}
-            </span>
+            {mobileSearchOpen ? <X size={16} aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
           </button>
-        ))}
-      </div>
-
-      <section className="w-full min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-        <div className="flex items-center gap-3 border-b border-border px-5 py-4">
-          <Search size={20} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search reference, company, email"
-            aria-label="Search reference, company, email"
-            className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
-          />
-          <button
-            type="button"
-            className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
-            onClick={() => fetchInvitations(true)}
-            disabled={fetchLoading}
-            aria-label={fetchLoading ? 'Refreshing requests' : 'Refresh requests'}
-          >
-            <RefreshCw
-              className={fetchLoading ? 'animate-spin' : ''}
-              size={16}
-              aria-hidden="true"
+          <label className={`${mobileSearchOpen ? 'flex' : 'hidden'} h-9 w-0 min-w-0 max-w-xs flex-1 items-center gap-2 rounded-md border border-input px-3 shadow-sm transition-colors focus-within:ring-2 focus-within:ring-ring sm:w-80 sm:flex-none sm:flex`}>
+            <Search size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search reference, company, email"
+              aria-label="Search reference, company, email"
+              maxLength={100}
+              aria-busy={fetchLoading || query.trim() !== debouncedQuery}
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
-            <span className="hidden sm:inline">{fetchLoading ? 'Refreshing...' : 'Refresh'}</span>
-          </button>
+          </label>
+          <div ref={filterDropdownRef} className="relative flex shrink-0 flex-nowrap items-center justify-end gap-1">
+            <button
+              type="button"
+              className={`${mobileSearchOpen ? 'hidden sm:inline-flex' : 'inline-flex'} size-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-white shadow-soft transition hover:bg-primary-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[48rem]:h-11 @min-[48rem]:w-auto @min-[48rem]:px-5`}
+              onClick={() => {
+                setFilterMenuOpen(false)
+                setInviteOpen(true)
+              }}
+              aria-label="Associate Registration Request"
+            >
+              <span aria-hidden="true" className="text-xl leading-none">+</span>
+              <span className="hidden @min-[48rem]:inline">Associate Registration Request</span>
+            </button>
+            <div className={`${mobileSearchOpen ? 'hidden sm:block' : 'block'} relative`}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={filterMenuOpen}
+                aria-label={`Filter requests: ${activeFilter}`}
+                onClick={() => setFilterMenuOpen((open) => !open)}
+                className="inline-flex h-11 w-12 shrink-0 items-center justify-center gap-1 rounded-xl border border-border bg-card text-sm font-medium text-foreground shadow-sm transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[60rem]:w-72 @min-[60rem]:justify-between @min-[60rem]:gap-2 @min-[60rem]:px-3"
+              >
+                <ListFilter size={16} aria-hidden="true" />
+                <span className="hidden flex-1 whitespace-nowrap text-left @min-[60rem]:inline">{activeFilter}</span>
+                <span className="hidden rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground @min-[60rem]:inline">
+                  {getStatusCount(activeFilter)}
+                </span>
+                <ChevronDown
+                  size={15}
+                  aria-hidden="true"
+                  className={`shrink-0 transition-transform ${filterMenuOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {filterMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Filter associate registration requests"
+                  className="absolute right-[-4.25rem] top-full z-50 mt-2 max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-lg @min-[60rem]:right-0"
+                >
+                  {filterOptions.map((filter) => (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={activeFilter === filter}
+                      key={filter}
+                      onClick={() => {
+                        setActiveFilter(filter)
+                        setFilterMenuOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                        activeFilter === filter
+                          ? 'bg-primary text-white'
+                          : 'text-foreground hover:bg-muted'
+                      }`}
+                    >
+                      <span className="whitespace-nowrap">{filter}</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span className={activeFilter === filter ? 'text-white/80' : 'text-muted-foreground'}>
+                          {getStatusCount(filter)}
+                        </span>
+                        {activeFilter === filter && <Check size={15} aria-hidden="true" />}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className={`${mobileSearchOpen ? 'hidden sm:inline-flex' : 'inline-flex'} size-11 shrink-0 items-center justify-center rounded-lg border border-border p-0 text-sm font-medium hover:bg-muted disabled:opacity-50 @5xl:h-11 @5xl:w-auto @5xl:gap-2 @5xl:px-3 @5xl:py-2`}
+              onClick={() => {
+                setFilterMenuOpen(false)
+                fetchInvitations(true)
+              }}
+              disabled={fetchLoading}
+              aria-label={fetchLoading ? 'Refreshing requests' : 'Refresh requests'}
+            >
+              <RefreshCw
+                className={fetchLoading ? 'animate-spin' : ''}
+                size={16}
+                aria-hidden="true"
+              />
+              <span className="hidden @5xl:inline">{fetchLoading ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="relative min-w-0 max-w-full overflow-x-auto">
+        <div className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-x-auto">
           <table className="w-full min-w-[1180px] text-left text-sm">
             <thead className="bg-muted/70 text-xs text-muted-foreground">
               <tr>
@@ -1512,20 +1882,6 @@ export default function VendorRegistration() {
                   <td className="px-4 py-4">{invite.erpCode}</td>
                   <td className="px-4 py-4">
                     <div className="flex items-center gap-2">
-                      {inviteLinks[invite.id] &&
-                        ['In Process', 'Correction Required'].includes(invite.status) && (
-                          <a
-                            href={inviteLinks[invite.id]}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                            aria-label={`View vendor form for ${invite.reference}`}
-                            title="Open vendor view and OTP authentication"
-                          >
-                            <ExternalLink size={15} aria-hidden="true" />
-                            Vendor View
-                          </a>
-                        )}
                       {canReviewInvitation(invite) && (
                         <button
                           type="button"
@@ -1546,14 +1902,13 @@ export default function VendorRegistration() {
                       )}
                       <button
                         type="button"
-                        className="inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
                         onClick={() => copyInvitationLink(invite)}
                         disabled={!inviteLinks[invite.id]}
                         aria-label="Copy vendor link"
                         title={inviteLinks[invite.id] ? 'Copy vendor link' : 'Link unavailable until requests are refreshed'}
                       >
                         <Copy size={15} aria-hidden="true" />
-                        Copy link
                       </button>
                     </div>
                   </td>
@@ -1621,62 +1976,76 @@ export default function VendorRegistration() {
             aria-labelledby="vendor-dialog-title"
           >
             {/* Details Header */}
-            <div className={`mb-5 flex items-center gap-3 border-b border-border pb-4 ${
-              inviteId ? 'justify-between' : 'pr-10'
-            }`}>
-              <div className="flex min-w-0 items-center gap-3">
-              {inviteId && (
+            <div className={inviteId
+              ? 'mb-5 grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 border-b border-border pb-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]'
+              : 'relative mb-5 flex items-center gap-3 border-b border-border pb-4 pr-10'}>
+              {inviteId ? (
+                <>
                 <button
                   type="button"
-                  className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted"
+                  className="col-start-1 row-start-2 inline-flex shrink-0 items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted sm:row-start-1"
                   onClick={() => navigate('/dashboard/vendor-registration')}
                 >
                   <ArrowLeft size={16} aria-hidden="true" />
                   Requests
                 </button>
-              )}
-              {!dialogInvite && (
-                <div className="grid size-9 shrink-0 place-items-center rounded-md bg-secondary text-primary">
-                  <FileText size={18} aria-hidden="true" />
-                </div>
-              )}
-              <div className="min-w-0">
-                {inviteId && (
+                <div className="col-span-2 col-start-1 row-start-1 min-w-0 sm:col-span-1 sm:col-start-2">
                   <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-primary">
                     Review workspace
                   </p>
-                )}
-                <h2 className="text-lg font-semibold leading-none tracking-tight" id="vendor-dialog-title">
-                  {dialogInvite
-                    ? inviteId ? dialogInvite.company : `${dialogInvite.reference} · Review request`
-                    : 'Associate Registration Request'}
-                </h2>
-
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {dialogInvite
-                    ? inviteId
-                      ? `${dialogInvite.reference} · ${dialogInvite.template} · Revision ${dialogInvite.revision} · ${dialogInvite.email}`
-                      : 'Review submitted details, documents, and onboarding status.'
-                    : 'Send an AORF invitation to a new associate.'}
-                </p>
-              </div>
-              </div>
-              {inviteId && dialogInvite && (
-                <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                  <h2
+                    className="break-words text-base font-semibold leading-tight tracking-tight sm:text-lg"
+                    id="vendor-dialog-title"
+                  >
+                    {dialogInvite.company}
+                  </h2>
+                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:text-sm">
+                    <span>{dialogInvite.reference}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{dialogInvite.template}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Revision {dialogInvite.revision}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="min-w-0 break-all">{dialogInvite.email}</span>
+                  </div>
+                </div>
+                <span className={`col-start-2 row-start-2 justify-self-end whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold sm:col-start-3 sm:row-start-1 ${
                   statusClass[dialogInvite.status] || 'bg-muted text-muted-foreground'
                 }`}>
                   {dialogInvite.status}
                 </span>
+                </>
+              ) : (
+                <>
+                  <div className="flex min-w-0 items-center gap-3">
+                    {!dialogInvite && (
+                      <div className="grid size-9 shrink-0 place-items-center rounded-md bg-secondary text-primary">
+                        <FileText size={18} aria-hidden="true" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <h2 className="text-lg font-semibold leading-none tracking-tight" id="vendor-dialog-title">
+                        {dialogInvite
+                          ? `${dialogInvite.reference} · Review request`
+                          : 'Associate Registration Request'}
+                      </h2>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {dialogInvite
+                          ? 'Review submitted details, documents, and onboarding status.'
+                          : 'Send an AORF invitation to a new associate.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-sm text-muted-foreground opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none"
+                    onClick={closeDialog}
+                    aria-label="Close dialog"
+                  >
+                    <X size={18} />
+                  </button>
+                </>
               )}
-
-              {!inviteId && <button
-                type="button"
-                className="absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-sm text-muted-foreground opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none"
-                onClick={closeDialog}
-                aria-label="Close dialog"
-              >
-                <X size={18} />
-              </button>}
             </div>
 
             {/* API Error */}
@@ -1769,9 +2138,11 @@ export default function VendorRegistration() {
 
                 {!inviteId && dialogInvite.corrections.length > 0 && (
                   <section className="mt-4 rounded-lg border border-border p-3">
-                    <h3 className="text-sm font-semibold">Correction flags</h3>
-                    <ul className="mt-2 space-y-2">
-                      {dialogInvite.corrections.map((correction) => (
+                    <h3 className="text-sm font-semibold">
+                      Reviewer feedback ({dialogInvite.corrections.length})
+                    </h3>
+                    <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto pr-1">
+                      {dialogInvite.corrections.slice(0, visibleCorrectionCount).map((correction) => (
                         <li key={correction._id || `${correction.fieldKey}-${correction.revision}`} className="rounded-lg bg-muted p-3 text-sm">
                           <div className="flex flex-wrap justify-between gap-2">
                             <strong>{correction.label}</strong>
@@ -1786,6 +2157,21 @@ export default function VendorRegistration() {
                         </li>
                       ))}
                     </ul>
+                    {visibleCorrectionCount < dialogInvite.corrections.length && (
+                      <button
+                        type="button"
+                        className="mt-2 text-xs font-semibold text-primary hover:underline"
+                        onClick={() => setVisibleCorrectionCounts((counts) => ({
+                          ...counts,
+                          [dialogInvite.id]: Math.min(
+                            visibleCorrectionCount + reviewListPageSize,
+                            dialogInvite.corrections.length
+                          ),
+                        }))}
+                      >
+                        Load more feedback
+                      </button>
+                    )}
                   </section>
                 )}
 
@@ -1807,6 +2193,11 @@ export default function VendorRegistration() {
                             <h4 className="mb-3 text-sm font-semibold">
                               {String(sectionIndex + 1).padStart(2, '0')} · {section.title}
                             </h4>
+                            {sectionFields.some(({ fieldKey }) =>
+                              ['country', 'postalCode', 'city', 'stateRegion'].includes(fieldKey)
+                            ) && (
+                              <AddressConsistencyAlert details={dialogInvite.details} />
+                            )}
                             <dl className="grid gap-3 sm:grid-cols-2">
                               {sectionFields.map(renderReviewField)}
                             </dl>
@@ -1814,9 +2205,16 @@ export default function VendorRegistration() {
                         )
                       })
                     : (
-                      <dl className="grid gap-3 sm:grid-cols-2">
-                        {reviewFields.map(renderReviewField)}
-                      </dl>
+                      <>
+                        {reviewFields.some(({ fieldKey }) =>
+                          ['country', 'postalCode', 'city', 'stateRegion'].includes(fieldKey)
+                        ) && (
+                          <AddressConsistencyAlert details={dialogInvite.details} />
+                        )}
+                        <dl className="grid gap-3 sm:grid-cols-2">
+                          {reviewFields.map(renderReviewField)}
+                        </dl>
+                      </>
                     )
                 ) : (
                   <p className="text-sm text-muted-foreground">
@@ -1877,13 +2275,28 @@ export default function VendorRegistration() {
                     {correctionFlags.length > 0 && (
                       <div className="mt-4 rounded-xl bg-muted p-3">
                         <h4 className="text-sm font-semibold">Correction flags ({correctionFlags.length})</h4>
-                        <ul className="mt-2 space-y-1">
-                          {correctionFlags.map((flag) => (
+                        <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-1">
+                          {correctionFlags.slice(0, visibleDraftFlagCount).map((flag) => (
                             <li key={flag.fieldKey} className="text-xs leading-5">
                               <strong>{flag.label}</strong> · {flag.category}: {flag.comment}
                             </li>
                           ))}
                         </ul>
+                        {visibleDraftFlagCount < correctionFlags.length && (
+                          <button
+                            type="button"
+                            className="mt-2 text-xs font-semibold text-primary hover:underline"
+                            onClick={() => setVisibleDraftFlagCounts((counts) => ({
+                              ...counts,
+                              [dialogInvite.id]: Math.min(
+                                visibleDraftFlagCount + reviewListPageSize,
+                                correctionFlags.length
+                              ),
+                            }))}
+                          >
+                            Load more flags
+                          </button>
+                        )}
                       </div>
                     )}
                     <div className="mt-4 grid gap-2">
@@ -1920,7 +2333,7 @@ export default function VendorRegistration() {
                         onClick={() => updateReview('approve')}
                         disabled={loading || correctionFlags.length > 0}
                       >
-                        Approve for ERP creation
+                        Approve &amp; create in Zoho Books
                       </button>
                       <button
                         type="button"
@@ -2002,16 +2415,18 @@ export default function VendorRegistration() {
                   </section>
                 )}
 
-                {['In Process', 'Correction Required', 'Expired'].includes(dialogInvite.status) && (
+                {['In Process', 'OTP Verified', 'Correction Required', 'Expired'].includes(dialogInvite.status) && (
                   <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-card">
                     <h3 className="font-semibold">Resend registration link</h3>
                     <p className="text-sm text-muted-foreground">
                       {dialogInvite.status === 'In Process'
                         ? 'Waiting for the associate to complete registration.'
-                        : dialogInvite.status === 'Correction Required'
-                          ? 'Waiting for the associate to resubmit the requested corrections.'
-                          : 'This invitation has expired.'}
-                      {' '}Set a new expiry date and email a fresh secure link.
+                        : dialogInvite.status === 'OTP Verified'
+                          ? 'The associate verified their email but has not completed registration.'
+                          : dialogInvite.status === 'Correction Required'
+                            ? 'Waiting for the associate to resubmit the requested corrections.'
+                            : 'This invitation has expired.'}
+                      {' '}Set a new expiry date and email the existing secure link again.
                     </p>
                     <label className="grid gap-1.5 text-sm font-medium">
                       Link expires on
@@ -2041,19 +2456,36 @@ export default function VendorRegistration() {
                 )}
 
                 <section className="rounded-2xl border border-border bg-card p-5 shadow-card">
-                  <h3 className="font-semibold">History</h3>
+                  <h3 className="font-semibold">History ({dialogInvite.history.length})</h3>
                   {dialogInvite.history.length ? (
-                    <ol className="mt-3 space-y-3 border-l border-border pl-4">
-                      {dialogInvite.history.slice().reverse().map((entry, index) => (
-                        <li className="relative text-sm" key={`${entry._id || entry.text}-${index}`}>
-                          <span className="absolute -left-[1.35rem] top-1 size-2 rounded-full bg-primary" />
-                          <p>{entry.text}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {entry.by} · {formatDate(entry.createdAt)}
-                          </p>
-                        </li>
-                      ))}
-                    </ol>
+                    <>
+                      <ol className="mt-3 max-h-72 space-y-3 overflow-y-auto border-l border-border pl-7 pr-1">
+                        {dialogInvite.history.slice().reverse().slice(0, visibleHistoryCount).map((entry, index) => (
+                          <li className="relative text-sm" key={`${entry._id || entry.text}-${index}`}>
+                            <span className="absolute -left-[1.35rem] top-1 size-2 rounded-full bg-primary" />
+                            <p>{entry.text}</p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {entry.by} · {formatDate(entry.createdAt)}
+                            </p>
+                          </li>
+                        ))}
+                      </ol>
+                      {visibleHistoryCount < dialogInvite.history.length && (
+                        <button
+                          type="button"
+                          className="mt-2 text-xs font-semibold text-primary hover:underline"
+                          onClick={() => setVisibleHistoryCounts((counts) => ({
+                            ...counts,
+                            [dialogInvite.id]: Math.min(
+                              visibleHistoryCount + reviewListPageSize,
+                              dialogInvite.history.length
+                            ),
+                          }))}
+                        >
+                          Load more history
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <p className="mt-2 text-sm text-muted-foreground">No activity yet.</p>
                   )}
@@ -2098,7 +2530,7 @@ export default function VendorRegistration() {
 
                 {/* Document Preview */}
                 {viewingDocument && (
-                  <VendorDocumentPreview
+                  <DocumentPreview
                     document={viewingDocument}
                     accessToken={accessToken}
                     onClose={() => setViewingDocument(null)}
@@ -2114,6 +2546,62 @@ export default function VendorRegistration() {
                 onSubmit={createInvite}
                 noValidate
               >
+                {emailLookup.status === 'checking' && (
+                  <p className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground" role="status">
+                    Checking for an existing invitation…
+                  </p>
+                )}
+                {emailLookup.status === 'error' && (
+                  <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
+                    {emailLookup.message}
+                  </p>
+                )}
+                {emailLookup.status === 'existing' && existingInvite && (
+                  <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950" role="status">
+                    <p className="text-sm font-semibold">{existingInviteMessage}</p>
+                    <p className="text-xs">
+                      {existingInvite.companyName || existingInvite.contactName || existingInvite.email}
+                      {' · '}Status: {existingInvite.status}
+                      {existingInvite.expiresAt
+                        ? ` · Expires ${formatDate(existingInvite.expiresAt)}`
+                        : ''}
+                    </p>
+                    {emailLookup.invitationLink ? (
+                      <a
+                        className="block break-all text-xs font-medium text-primary underline"
+                        href={emailLookup.invitationLink}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {emailLookup.invitationLink}
+                      </a>
+                    ) : (
+                      <p className="text-xs text-destructive">
+                        The existing vendor link is unavailable. Open the request to review it.
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        className="rounded-md border border-amber-400 px-2.5 py-1.5 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50"
+                        onClick={copyExistingInvitationLink}
+                        disabled={!emailLookup.invitationLink}
+                      >
+                        Copy vendor link
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-md bg-amber-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                        onClick={() => {
+                          closeDialog()
+                          navigate(`/dashboard/vendor-registration/${existingInvite.id}`)
+                        }}
+                      >
+                        Open existing request
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="grid gap-1.5 text-sm font-medium leading-none">
                     Associate contact name *
@@ -2131,20 +2619,27 @@ export default function VendorRegistration() {
                     {errors.contactName && <span className="text-xs text-destructive">{errors.contactName}</span>}
                   </label>
 
-                  <label className="grid gap-1.5 text-sm font-medium leading-none">
-                    Invite email ID *
+                  <div className="grid content-start gap-1.5 text-sm font-medium leading-none">
+                    <label htmlFor="vendor-invitation-email">Invite email ID *</label>
                     <input
+                      id="vendor-invitation-email"
                       type="email"
                       value={email}
                       onChange={(event) => {
                         setEmail(event.target.value)
+                        setEmailLookup({
+                          status: 'idle',
+                          invitation: null,
+                          invitationLink: '',
+                          message: '',
+                        })
                         setErrors((current) => ({ ...current, email: '' }))
                       }}
                       aria-invalid={Boolean(errors.email)}
                       className={requestInputClass}
                     />
                     {errors.email && <span className="text-xs text-destructive">{errors.email}</span>}
-                  </label>
+                  </div>
 
                   <label className="grid gap-1.5 text-sm font-medium leading-none">
                     Company name *
@@ -2279,7 +2774,11 @@ export default function VendorRegistration() {
                   <button
                     type="submit"
                     className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={loading}
+                    disabled={
+                      loading ||
+                      emailLookup.status === 'checking' ||
+                      emailLookup.status === 'existing'
+                    }
                   >
                     {loading ? 'Sending...' : 'Send invitation'}
                   </button>
@@ -2288,6 +2787,63 @@ export default function VendorRegistration() {
             )}
           </section>
         </div>
+      )}
+      {zohoApprovalState && createPortal(
+        <div className="fixed inset-0 z-[10000] grid place-items-center bg-slate-950/55 p-4">
+          <section
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="zoho-approval-title"
+            aria-describedby="zoho-approval-description"
+          >
+            <div className={`mx-auto grid size-12 place-items-center rounded-full ${
+              zohoApprovalState.status === 'success'
+                ? 'bg-emerald-100 text-emerald-700'
+                : zohoApprovalState.status === 'error'
+                  ? 'bg-destructive/10 text-destructive'
+                  : 'bg-primary/10 text-primary'
+            }`}>
+              {zohoApprovalState.status === 'success'
+                ? <Check size={22} aria-hidden="true" />
+                : zohoApprovalState.status === 'error'
+                  ? <X size={22} aria-hidden="true" />
+                  : <RefreshCw size={21} className="animate-spin" aria-hidden="true" />}
+            </div>
+            <h2 id="zoho-approval-title" className="mt-4 text-center text-lg font-semibold">
+              {zohoApprovalState.status === 'success'
+                ? 'Shared with Zoho Books'
+                : zohoApprovalState.status === 'error'
+                  ? 'Could not complete approval'
+                  : 'Sending vendor details'}
+            </h2>
+            <p
+              id="zoho-approval-description"
+              className={`mt-2 text-center text-sm ${
+                zohoApprovalState.status === 'error'
+                  ? 'text-destructive'
+                  : 'text-muted-foreground'
+              }`}
+              role={zohoApprovalState.status === 'error' ? 'alert' : 'status'}
+            >
+              {zohoApprovalState.status === 'success'
+                ? 'Vendor details were shared and the request is now awaiting ERP confirmation.'
+                : zohoApprovalState.status === 'error'
+                  ? zohoApprovalState.message
+                  : 'Please wait while Zoho Books receives the approved business profile. Bank details, tax identifiers, and document links are not included.'}
+            </p>
+            {zohoApprovalState.status === 'error' && (
+              <button
+                type="button"
+                onClick={() => setZohoApprovalState(null)}
+                className="mt-5 w-full rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted"
+              >
+                Close
+              </button>
+            )}
+          </section>
+        </div>,
+        document.body
       )}
       </div>
   )

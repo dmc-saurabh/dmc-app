@@ -1,5 +1,7 @@
 
 import { useEffect, useState } from 'react'
+import Select from '../../components/common/Select'
+import { authenticatedFetch } from '../../config/authenticatedFetch'
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
@@ -603,7 +605,7 @@ export default function VendorRegistrationForm({
         documents.cancelledCheque
       )
 
-      const response = await fetch(
+      const response = await authenticatedFetch(
         `${API_BASE_URL}/invitations/${token}/submit`,
         {
           method: 'POST',
@@ -707,24 +709,18 @@ export default function VendorRegistrationForm({
                       </div>
                     </>
                   ) : field.type === 'select' ? (
-                    <select
+                    <Select
                       id={field.name}
                       name={field.name}
                       value={formData[field.name] || ''}
-                      onChange={handleChange}
+                      onChange={(value) => handleChange({
+                        target: { name: field.name, value },
+                      })}
                       onBlur={handleBlur}
-                      className="rounded-lg border border-input bg-card px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="">
-                        Select {field.label}
-                      </option>
-
-                      {field.options.map((option) => (
-                        <option key={option} value={option}>
-                          {option}
-                        </option>
-                      ))}
-                    </select>
+                      options={field.options}
+                      placeholder={`Select ${field.label}`}
+                      className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
                   ) : field.type === 'textarea' ? (
                     <textarea
                       id={field.name}

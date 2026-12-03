@@ -1,5 +1,5 @@
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 
 import Logo from '../../common/Logo'
+import LogoutConfirmDialog from '../../common/LogoutConfirmDialog'
 
 const menuItems = [
   {
@@ -72,12 +73,13 @@ export default function Sidebar({
   onLogout,
 }) {
   const navigate = useNavigate()
+  const [logoutDialogOpen, setLogoutDialogOpen] = useState(false)
 
   useEffect(() => {
     if (!open) return undefined
 
     const closeOnEscape = (event) => {
-      if (event.key === 'Escape') onOpenChange(false)
+      if (event.key === 'Escape' && !logoutDialogOpen) onOpenChange(false)
     }
 
     const previousOverflow = document.body.style.overflow
@@ -88,7 +90,7 @@ export default function Sidebar({
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', closeOnEscape)
     }
-  }, [open, onOpenChange])
+  }, [logoutDialogOpen, onOpenChange, open])
 
   const handleMenuClick = (item) => {
     navigate(item.path)
@@ -101,6 +103,11 @@ export default function Sidebar({
   }
 
   const handleLogout = () => {
+    setLogoutDialogOpen(true)
+  }
+
+  const confirmLogout = () => {
+    setLogoutDialogOpen(false)
     onOpenChange(false)
     onLogout()
   }
@@ -121,7 +128,7 @@ export default function Sidebar({
       <aside
         id="admin-sidebar"
         aria-label="Admin navigation"
-        className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-[min(18rem,calc(100vw-2.5rem))] flex-col overflow-hidden bg-sidebar px-4 py-5 text-sidebar-foreground shadow-xl transition-[width,transform] duration-300 ease-in-out motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:px-4 lg:shadow-none ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-[min(18rem,calc(100vw-2.5rem))] flex-col overflow-hidden bg-sidebar px-4 py-5 text-sidebar-foreground shadow-xl transition-[width,transform] duration-500 ease-in-out motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:px-4 lg:shadow-none lg:duration-300 ${
           open ? 'translate-x-0' : '-translate-x-full'
         } ${collapsed ? 'lg:w-20 lg:overflow-visible' : 'lg:w-72'}`}
       >
@@ -156,7 +163,7 @@ export default function Sidebar({
         </p>
 
         {/* Navigation */}
-        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-4 pr-1 [scrollbar-color:rgb(100_116_139_/_0.7)_transparent] [scrollbar-width:thin]">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-4 pr-1">
           {menuItems.map((item) => {
             const Icon = item.icon
 
@@ -235,6 +242,12 @@ export default function Sidebar({
           )}
         </div>
       </aside>
+      <LogoutConfirmDialog
+        open={logoutDialogOpen}
+        accountLabel="admin panel"
+        onCancel={() => setLogoutDialogOpen(false)}
+        onConfirm={confirmLogout}
+      />
     </>
   )
 }

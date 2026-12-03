@@ -1,16 +1,55 @@
-# React + Vite
+# DMC Vendor Management Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The React application for the DMC vendor-management workflow. It includes the
+admin login and dashboard, vendor invitations, OTP verification, and the vendor
+registration portal.
 
-Currently, two official plugins are available:
+## Requirements
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Node.js and npm
+- The DMC Vendor Management backend API running locally or a deployed API
 
-## React Compiler
+## Local setup
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+npm install
+```
 
-## Expanding the Oxlint configuration
+Create `.env.local` from `.env.example` and set the API base URL:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+```env
+VITE_API_BASE_URL=http://localhost:5000/api
+```
+
+On Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env.local
+```
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+Vite serves the app at `http://localhost:5173` by default.
+
+## Scripts
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start the local development server |
+| `npm run build` | Create the production build in `dist/` |
+| `npm run preview` | Preview the production build locally |
+| `npm run lint` | Run Oxlint |
+
+## Deploying to Vercel
+
+Set the project root to this repository's root, use `npm run build` as the build
+command, and `dist` as the output directory. Set `VITE_API_BASE_URL` in the
+Vercel project environment variables to the deployed backend URL ending in
+`/api`, then redeploy. Vite embeds this value during the build.
+
+`vercel.json` includes the SPA fallback so direct visits and refreshes on
+client-side routes such as `/login` load the React application.

@@ -4,7 +4,10 @@ import {
   Routes,
   Route,
   Navigate,
+  useLocation,
+  useNavigate,
 } from 'react-router-dom'
+import { useEffect } from 'react'
 
 // Auth
 import Login from './pages/admin-pages/Login'
@@ -24,6 +27,11 @@ import Signup from './pages/business-pages/Signup'
 import { AuthProvider } from './context/AuthProvider'
 import useAuth from './hooks/useAuth'
 import { ToastProvider } from './context/ToastProvider'
+import {
+  clearVendorInvitationSession,
+  clearVendorSession,
+} from './config/vendorSession'
+import { AUTHENTICATION_FAILURE_EVENT } from './config/authenticatedFetch'
 
 // Other Pages (Temporary placeholders)
 function ConsentPage() {
@@ -55,6 +63,50 @@ function ModulePlaceholder({ title }) {
 
 function App() {
   const { user, login, logout } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    let handled = false
+    const handleAuthenticationFailure = () => {
+      if (handled) return
+      handled = true
+
+      if (location.pathname.startsWith('/dashboard')) {
+        logout()
+        navigate('/login', { replace: true })
+        return
+      }
+
+      if (location.pathname.startsWith('/vendor')) {
+        clearVendorSession()
+        navigate('/vendor/login', {
+          replace: true,
+          state: { from: location },
+        })
+        return
+      }
+
+      const invitationMatch = location.pathname.match(/^\/invite\/([^/]+)/)
+      if (invitationMatch) {
+        clearVendorInvitationSession(decodeURIComponent(invitationMatch[1]))
+        window.location.replace(`${location.pathname}${location.search}`)
+        return
+      }
+
+      logout()
+      navigate('/login', { replace: true })
+    }
+
+    window.addEventListener(
+      AUTHENTICATION_FAILURE_EVENT,
+      handleAuthenticationFailure
+    )
+    return () => window.removeEventListener(
+      AUTHENTICATION_FAILURE_EVENT,
+      handleAuthenticationFailure
+    )
+  }, [location, logout, navigate])
 
   return (
       <Routes>

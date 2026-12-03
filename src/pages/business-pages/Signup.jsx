@@ -203,7 +203,7 @@ export default function Signup() {
 
       setOtp('')
       setStep('verify')
-      setSuccess(result.message || 'Verification code sent to your email.')
+      setSuccess('An OTP has been sent to your email. Please check your inbox.')
       setResendSeconds(result.retryAfterSeconds || 60)
     } catch (err) {
       setError(

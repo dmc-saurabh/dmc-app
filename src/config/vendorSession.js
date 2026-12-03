@@ -50,3 +50,10 @@ export const saveVendorInvitationSession = (invitationToken, accessToken) => {
     accessToken
   )
 }
+
+export const clearVendorInvitationSession = (invitationToken) => {
+  if (!invitationToken) return
+  window.sessionStorage.removeItem(
+    `${VENDOR_INVITATION_SESSION_PREFIX}${invitationToken}`
+  )
+}

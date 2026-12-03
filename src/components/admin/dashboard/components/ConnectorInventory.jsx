@@ -9,6 +9,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
+import Select from '../../../common/Select'
 
 const connectors = [
   {
@@ -108,18 +109,19 @@ export default function ConnectorInventory() {
                 className="min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
               />
             </label>
-            <label className="rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus-within:ring-2 focus-within:ring-ring">
-              <span className="sr-only">Filter by status</span>
-              <select
+            <div className="min-w-40">
+              <label htmlFor="connector-status-filter" className="sr-only">
+                Filter by status
+              </label>
+              <Select
+                id="connector-status-filter"
+                name="status"
                 value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="w-full bg-transparent outline-none"
-              >
-                <option>All statuses</option>
-                <option>Connected</option>
-                <option>Needs attention</option>
-              </select>
-            </label>
+                onChange={setStatusFilter}
+                options={['All statuses', 'Connected', 'Needs attention']}
+                className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
           </div>
         </div>
 

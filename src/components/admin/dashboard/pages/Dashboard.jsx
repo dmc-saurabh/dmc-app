@@ -113,6 +113,18 @@ export default function Dashboard({ user, onLogout }) {
               ? 'Connected Connectors'
               : activeMenu
           }
+          action={
+            currentPath === '/dashboard/vendor-registration' ? (
+              <div className="hidden max-w-[min(60vw,24rem)] text-right lg:block">
+                <h2 className="text-sm font-semibold leading-tight">
+                  My AORF requests
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Invite associates, track their registration and ERP creation.
+                </p>
+              </div>
+            ) : null
+          }
         />
 
         {/* Page Content */}

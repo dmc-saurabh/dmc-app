@@ -7,52 +7,43 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Clock3,
   ContactRound,
+  Eye,
   Files,
   Handshake,
   Landmark,
   LockKeyhole,
+  LogOut,
   Save,
   Ship,
+  Upload,
 } from 'lucide-react'
+import Select from '../../components/common/Select'
+import DocumentPreview from '../../components/common/DocumentPreview'
+import LogoutConfirmDialog from '../../components/common/LogoutConfirmDialog'
+import { authenticatedFetch } from '../../config/authenticatedFetch'
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
 ).replace(/\/+$/, '')
 const MAX_FILE_SIZE = 10 * 1024 * 1024
+const MAX_CORRECTION_REPLY_LENGTH = 500
+const COUNTRIES_API_URL = 'https://countries.dev'
+const IFSC_API_URL = 'https://ifsc.razorpay.com'
+const normalizeIfsc = (value) => String(value || '').replace(/\s/g, '').toUpperCase()
 const inputClass =
   'w-full rounded-2xl border border-input bg-card px-4 py-3 text-base shadow-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted'
 const currencyOptions = ['INR', 'USD', 'EUR', 'GBP', 'SGD', 'AED', 'JPY', 'AUD']
-const countryOptions = [
-  'Australia', 'Austria', 'Bahrain', 'Bangladesh', 'Belgium', 'Brazil', 'Canada',
-  'China', 'Denmark', 'Egypt', 'Finland', 'France', 'Germany', 'Hong Kong',
-  'Indonesia', 'Ireland', 'Israel', 'Italy', 'Japan', 'Kenya', 'Kuwait',
-  'Malaysia', 'Mexico', 'Nepal', 'Netherlands', 'New Zealand', 'Nigeria', 'Norway',
-  'Oman', 'Philippines', 'Poland', 'Portugal', 'Qatar', 'Saudi Arabia',
-  'Singapore', 'South Africa', 'South Korea', 'Spain', 'Sri Lanka', 'Sweden',
-  'Switzerland', 'Thailand', 'Turkey', 'United Arab Emirates', 'United Kingdom',
-  'United States', 'Vietnam',
-]
-const indiaStates = [
-  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa',
-  'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala',
-  'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland',
-  'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
-  'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Delhi',
-]
-const phoneCodeOptions = [
-  '+91 India', '+1 United States / Canada', '+44 United Kingdom', '+49 Germany',
-  '+33 France', '+39 Italy', '+34 Spain', '+31 Netherlands', '+32 Belgium',
-  '+41 Switzerland', '+46 Sweden', '+353 Ireland', '+971 United Arab Emirates',
-  '+966 Saudi Arabia', '+974 Qatar', '+973 Bahrain', '+965 Kuwait', '+968 Oman',
-  '+65 Singapore', '+60 Malaysia', '+66 Thailand', '+84 Vietnam', '+62 Indonesia',
-  '+63 Philippines', '+86 China', '+852 Hong Kong', '+81 Japan', '+82 South Korea',
-  '+61 Australia', '+64 New Zealand', '+27 South Africa', '+254 Kenya', '+20 Egypt',
-  '+90 Turkey', '+972 Israel', '+55 Brazil', '+52 Mexico', '+94 Sri Lanka',
-  '+880 Bangladesh', '+977 Nepal',
-]
+const ifscPattern = /^[A-Z]{4}0[A-Z0-9]{6}$/
+const normalizeLocationName = (value) => String(value || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/^(state|province|region|territory) of\s+/i, '')
+  .trim()
+  .toLowerCase()
 
 const documentOptions = {
   Domestic: [
@@ -121,8 +112,8 @@ const baseSteps = [
     fields: [
       { name: 'registeredAddress', label: 'Registered address', type: 'textarea', required: true },
       { name: 'country', label: 'Country', type: 'country', required: true },
-      { name: 'city', label: 'City', required: true },
       { name: 'stateRegion', label: 'State / region', required: true },
+      { name: 'city', label: 'City', required: true },
       { name: 'postalCode', label: 'Postal code', required: true },
       { name: 'billingDiff', label: 'Is the billing address different?', type: 'select', options: ['No', 'Yes'], required: true },
       { name: 'billingAddress', label: 'Billing address', type: 'textarea', requiredWhen: (data) => data.billingDiff === 'Yes', showWhen: (data) => data.billingDiff === 'Yes' },
@@ -155,6 +146,10 @@ const baseSteps = [
       { name: 'iban', label: 'IBAN', required: true, template: 'Overseas' },
       { name: 'swiftBic', label: 'SWIFT / BIC code', required: true, template: 'Overseas' },
       { name: 'bankAddress', label: 'Bank address', type: 'textarea', required: true, template: 'Overseas' },
+      { name: 'bankAddress', label: 'Bank address', type: 'textarea', template: 'Domestic' },
+      { name: 'bankCity', label: 'Bank city', template: 'Domestic' },
+      { name: 'bankDistrict', label: 'Bank district', template: 'Domestic' },
+      { name: 'bankState', label: 'Bank state', template: 'Domestic' },
       { name: 'intermediaryBankDetails', label: 'Intermediary bank details', type: 'textarea', template: 'Overseas' },
       {
         name: 'paymentCurrency',
@@ -187,8 +182,8 @@ const baseSteps = [
     title: 'Import & Logistics',
     subtitle: 'Complete logistics details when your registration includes goods.',
     fields: [
-      { name: 'dispatchCountry', label: 'Dispatch country', requiredWhen: (data) => ['Goods', 'Both'].includes(data.supplyType), showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
-      { name: 'countryOfOrigin', label: 'Country of origin', requiredWhen: (data) => ['Goods', 'Both'].includes(data.supplyType), showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
+      { name: 'dispatchCountry', label: 'Dispatch country', type: 'country', requiredWhen: (data) => ['Goods', 'Both'].includes(data.supplyType), showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
+      { name: 'countryOfOrigin', label: 'Country of origin', type: 'country', requiredWhen: (data) => ['Goods', 'Both'].includes(data.supplyType), showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
       { name: 'incoterm', label: 'Incoterm', requiredWhen: (data) => ['Goods', 'Both'].includes(data.supplyType), showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
       { name: 'namedPlace', label: 'Named place / port', showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
       { name: 'hsCodes', label: 'HS codes', type: 'textarea', showWhen: (data) => ['Goods', 'Both'].includes(data.supplyType) },
@@ -221,11 +216,11 @@ const baseSteps = [
   },
 ]
 
-const defaultFormData = (template, email, contactName, companyName) => ({
+const defaultFormData = (email, contactName, companyName) => ({
   legalName: companyName || '',
   primaryContactName: contactName || '',
-  country: template === 'Domestic' ? 'India' : '',
-  countryCode: template === 'Domestic' ? '+91' : '',
+  country: '',
+  countryCode: '',
   primaryContactEmail: email || '',
   billingDiff: 'No',
   relatedParty: 'No',
@@ -242,7 +237,7 @@ const defaultFormData = (template, email, contactName, companyName) => ({
   accuracyConfirmed: false,
 })
 
-function getSteps(template, formData) {
+function getSteps(template, formData, countries, regions) {
   const complianceFields = template === 'Domestic'
     ? [
         { name: 'panNumber', label: 'PAN number', required: true },
@@ -260,7 +255,7 @@ function getSteps(template, formData) {
         { name: 'vatRegistered', label: 'Are you registered for VAT / GST?', type: 'select', options: ['No', 'Yes'], required: true },
         { name: 'vatId', label: 'VAT / GST registration number', requiredWhen: (data) => data.vatRegistered === 'Yes', showWhen: (data) => data.vatRegistered === 'Yes' },
         { name: 'treatyClaim', label: 'Are you claiming tax treaty relief?', type: 'select', options: ['No', 'Yes'], required: true },
-        { name: 'residencyCountry', label: 'Country of tax residency', requiredWhen: (data) => data.treatyClaim === 'Yes', showWhen: (data) => data.treatyClaim === 'Yes' },
+        { name: 'residencyCountry', label: 'Country of tax residency', type: 'country', requiredWhen: (data) => data.treatyClaim === 'Yes', showWhen: (data) => data.treatyClaim === 'Yes' },
         { name: 'trcValidity', label: 'Tax Residency Certificate validity', requiredWhen: (data) => data.treatyClaim === 'Yes', showWhen: (data) => data.treatyClaim === 'Yes' },
         { name: 'indianPanApplicable', label: 'Is an Indian PAN applicable?', type: 'select', options: ['No', 'Yes'], required: true },
         { name: 'indianPan', label: 'Indian PAN', requiredWhen: (data) => data.indianPanApplicable === 'Yes', showWhen: (data) => data.indianPanApplicable === 'Yes' },
@@ -277,21 +272,45 @@ function getSteps(template, formData) {
       ? complianceFields
       : step.fields.filter((field) => !field.template || field.template === template)
     fields = fields.map((field) => {
-      if (field.type === 'country') {
+      if (field.name === 'stateRegion') {
+        const regionOptions = [...regions]
+        if (
+          formData.stateRegion &&
+          !regionOptions.some((region) => region.value === formData.stateRegion)
+        ) {
+          regionOptions.push({
+            value: formData.stateRegion,
+            label: formData.stateRegion,
+          })
+        }
         return {
           ...field,
           type: 'select',
-          options: template === 'Domestic' ? ['India'] : countryOptions,
+          isRegion: true,
+          options: regionOptions,
         }
       }
-      if (field.name === 'stateRegion' && formData.country === 'India') {
-        return { ...field, type: 'select', options: indiaStates }
+      if (field.type === 'country') {
+        return {
+          ...field,
+          isCountry: true,
+          type: 'select',
+          options: countries.map((country) => ({
+            value: country.name,
+            label: country.name,
+          })),
+        }
       }
       if (field.type === 'phoneCode') {
         return {
           ...field,
           type: 'select',
-          options: phoneCodeOptions.map((option) => option.split(' ')[0]),
+          options: countries.flatMap((country) =>
+            country.callingCodes.map((callingCode) => ({
+              value: `+${callingCode.replace(/\D/g, '')}`,
+              label: `+${callingCode.replace(/\D/g, '')} · ${country.name}`,
+            }))
+          ),
         }
       }
       if (field.name === 'paymentCurrency' || field.name === 'preferredBillingCurrency') {
@@ -405,25 +424,52 @@ const sectionIcons = {
   declarations: ClipboardCheck,
 }
 
-function VendorPortalHeader() {
+function VendorPortalHeader({ onLogout }) {
+  const [logoutDialogOpen, setLogoutDialogOpen] = useState(false)
+
   return (
-    <header className="aorf-header text-white">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-7">
-        <div className="flex items-center gap-3">
-          <div className="grid size-12 place-items-center rounded-2xl bg-white/95 p-1.5">
-            <img src="/dmc-logo-mark.png" alt="" className="size-full object-contain" />
+    <>
+      <header className="aorf-header text-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-7">
+          <div className="flex items-center gap-3">
+            <div className="grid size-12 place-items-center rounded-2xl bg-white/95 p-1.5">
+              <img src="/dmc-logo-mark.png" alt="" className="size-full object-contain" />
+            </div>
+            <div>
+              <p className="text-sm font-bold tracking-wide">DMC</p>
+              <p className="text-xs text-white/85">Vendor Registration Portal</p>
+            </div>
           </div>
-          <div>
-            <p className="text-sm font-bold tracking-wide">DMC</p>
-            <p className="text-xs text-white/85">Vendor Registration Portal</p>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-3 py-2 text-xs font-semibold sm:px-4 sm:text-sm">
+              <LockKeyhole size={15} />
+              Secure registration
+            </div>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={() => setLogoutDialogOpen(true)}
+                className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-3 py-2 text-xs font-semibold transition hover:bg-white/20 sm:px-4 sm:text-sm"
+              >
+                <LogOut size={15} />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            )}
           </div>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-3 py-2 text-xs font-semibold sm:px-4 sm:text-sm">
-          <LockKeyhole size={15} />
-          Secure registration
-        </div>
-      </div>
-    </header>
+      </header>
+      {onLogout && (
+        <LogoutConfirmDialog
+          open={logoutDialogOpen}
+          accountLabel="vendor registration"
+          onCancel={() => setLogoutDialogOpen(false)}
+          onConfirm={() => {
+            setLogoutDialogOpen(false)
+            onLogout()
+          }}
+        />
+      )}
+    </>
   )
 }
 
@@ -434,33 +480,54 @@ export default function VendorAorfWizard({
   invitation,
   initialStep = 0,
   onComplete,
+  onLogout,
 }) {
   const template = invitation?.template === 'Overseas' ? 'Overseas' : 'Domestic'
   const [formData, setFormData] = useState(() => defaultFormData(
-    template,
     email,
     invitation?.contactName,
     invitation?.companyName
   ))
   const [savedDocuments, setSavedDocuments] = useState({})
   const [corrections, setCorrections] = useState(invitation?.corrections || [])
+  const [expandedFeedbackId, setExpandedFeedbackId] = useState('')
+  const [replyDrafts, setReplyDrafts] = useState({})
+  const [editingReplyId, setEditingReplyId] = useState('')
+  const [replySaving, setReplySaving] = useState('')
   const [vendorReviewNotes, setVendorReviewNotes] = useState(invitation?.reviewNotes || '')
   const [selectedFiles, setSelectedFiles] = useState({})
+  const [uploadingDocuments, setUploadingDocuments] = useState({})
+  const [documentUploadErrors, setDocumentUploadErrors] = useState({})
   const [stepIndex, setStepIndex] = useState(initialStep)
   const [showOverview, setShowOverview] = useState(true)
   const [loadingDraft, setLoadingDraft] = useState(true)
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [submitBlockedOpen, setSubmitBlockedOpen] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [errors, setErrors] = useState({})
   const [error, setError] = useState('')
+  const [previewDocument, setPreviewDocument] = useState(null)
+  const [documentError, setDocumentError] = useState('')
+  const [countries, setCountries] = useState([])
+  const [countriesLoading, setCountriesLoading] = useState(true)
+  const [countriesError, setCountriesError] = useState('')
+  const [regions, setRegions] = useState([])
+  const [regionsLoading, setRegionsLoading] = useState(false)
+  const [regionsError, setRegionsError] = useState('')
+  const [postalLookup, setPostalLookup] = useState({ status: 'idle', message: '' })
+  const [ifscLookup, setIfscLookup] = useState({ code: '', status: 'idle', message: '' })
   const [submitted, setSubmitted] = useState(
     invitation?.status === 'Under Review'
   )
   const [lastSavedAt, setLastSavedAt] = useState(null)
   const version = useRef(0)
   const saveInFlight = useRef(null)
-  const steps = getSteps(template, formData)
+  const postalLookupRequest = useRef({ id: 0, controller: null })
+  const ifscLookupRequest = useRef({ id: 0, controller: null })
+  const selectedCountry = countries.find((country) => country.name === formData.country)
+  const selectedCountryCode = selectedCountry?.alpha2Code || ''
+  const steps = getSteps(template, formData, countries, regions)
   const requestedDocuments = getRequiredDocuments(
     template,
     invitation?.selectedDocs,
@@ -468,6 +535,103 @@ export default function VendorAorfWizard({
   )
   const editableStatuses = ['Pending', 'In Process', 'OTP Verified', 'Correction Required']
   const editable = !invitation?.status || editableStatuses.includes(invitation.status)
+
+  useEffect(() => () => {
+    if (previewDocument?.url?.startsWith('blob:')) {
+      URL.revokeObjectURL(previewDocument.url)
+    }
+  }, [previewDocument])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const loadCountries = async () => {
+      setCountriesLoading(true)
+      setCountriesError('')
+      try {
+        const response = await fetch(
+          `${COUNTRIES_API_URL}/countries?fields=name,alpha2Code,callingCodes&limit=300`,
+          { signal: controller.signal }
+        )
+        if (!response.ok) throw new Error('Unable to load country and calling-code data.')
+        const result = await response.json()
+        if (!Array.isArray(result)) throw new Error('Country data response was invalid.')
+
+        const validCountries = result.filter((country) =>
+          typeof country.name === 'string' &&
+          /^[A-Z]{2}$/.test(country.alpha2Code) &&
+          Array.isArray(country.callingCodes)
+        )
+        if (!validCountries.length) throw new Error('No country data was returned.')
+        setCountries(validCountries)
+      } catch (requestError) {
+        if (requestError.name !== 'AbortError') {
+          setCountriesError(requestError.message || 'Unable to load country data.')
+        }
+      } finally {
+        if (!controller.signal.aborted) setCountriesLoading(false)
+      }
+    }
+
+    loadCountries()
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const loadRegions = async () => {
+      setRegions([])
+      setRegionsError('')
+      if (!selectedCountryCode) {
+        setRegionsLoading(false)
+        return
+      }
+
+      setRegionsLoading(true)
+      try {
+        const response = await fetch(
+          `${COUNTRIES_API_URL}/places?country=${selectedCountryCode}&class=A&limit=100`,
+          { signal: controller.signal }
+        )
+        if (!response.ok) throw new Error('Unable to load states and regions.')
+        const result = await response.json()
+        if (!Array.isArray(result)) throw new Error('State and region data response was invalid.')
+
+        const seen = new Set()
+        const availableRegions = result
+          .filter((place) => place.featureCode === 'ADM1')
+          .map((place) => {
+            const name = String(place.name || place.asciiName || '')
+              .replace(/^(state|province|region|territory) of\s+/i, '')
+              .trim()
+            return { value: name, label: name }
+          })
+          .filter((region) => {
+            const normalizedName = region.value.toLocaleLowerCase()
+            if (!region.value || seen.has(normalizedName)) return false
+            seen.add(normalizedName)
+            return true
+          })
+          .sort((first, second) => first.label.localeCompare(second.label))
+
+        if (!availableRegions.length) {
+          setRegionsError('No region list is available for this country. You can enter one manually.')
+          return
+        }
+        setRegions(availableRegions)
+      } catch (requestError) {
+        if (requestError.name !== 'AbortError') {
+          setRegionsError(
+            `${requestError.message || 'Unable to load state and region data.'} You can enter one manually.`
+          )
+        }
+      } finally {
+        if (!controller.signal.aborted) setRegionsLoading(false)
+      }
+    }
+
+    loadRegions()
+    return () => controller.abort()
+  }, [selectedCountryCode])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -479,19 +643,22 @@ export default function VendorAorfWizard({
       }
 
       try {
-        const response = await fetch(`${API_BASE_URL}/invitations/${token}/draft`, {
+        const response = await authenticatedFetch(`${API_BASE_URL}/invitations/${token}/draft`, {
           headers: { Authorization: `Bearer ${registrationToken}` },
           signal: controller.signal,
         })
         const result = await readJson(response)
+        const savedRegistrationData = result.registrationData || {}
         setFormData({
           ...defaultFormData(
-            template,
             email,
             invitation?.contactName,
             invitation?.companyName
           ),
-          ...(result.registrationData || {}),
+          ...savedRegistrationData,
+          accountNumberConfirm: result.invitation?.accountNumberConfirmed
+            ? savedRegistrationData.accountNumber || ''
+            : '',
         })
         setSavedDocuments(result.documents || {})
         setCorrections(result.corrections || [])
@@ -527,15 +694,13 @@ export default function VendorAorfWizard({
 
     const savedVersion = version.current
     const payload = new FormData()
-    const draftData = { ...data }
-    delete draftData.accountNumberConfirm
-    payload.append('registrationData', JSON.stringify(draftData))
+    payload.append('registrationData', JSON.stringify(data))
     Object.entries(files).forEach(([id, file]) => {
       payload.append(`requestDoc_${id}`, file)
     })
 
     const request = (async () => {
-      const response = await fetch(`${API_BASE_URL}/invitations/${token}/draft`, {
+      const response = await authenticatedFetch(`${API_BASE_URL}/invitations/${token}/draft`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${registrationToken}` },
         body: payload,
@@ -543,8 +708,20 @@ export default function VendorAorfWizard({
       const result = await readJson(response)
       setSavedDocuments(result.documents || {})
       setLastSavedAt(new Date())
+      setError(result.cleanupWarning || '')
+      setSelectedFiles((current) => {
+        const remaining = { ...current }
+        Object.entries(files).forEach(([id, file]) => {
+          if (remaining[id] === file) delete remaining[id]
+        })
+        return remaining
+      })
+      setDocumentUploadErrors((current) => {
+        const remaining = { ...current }
+        Object.keys(files).forEach((id) => delete remaining[id])
+        return remaining
+      })
       if (savedVersion === version.current) {
-        setSelectedFiles({})
         setDirty(false)
       }
     })()
@@ -556,8 +733,98 @@ export default function VendorAorfWizard({
     }
   }, [registrationToken, token])
 
+  const saveCorrectionReply = async (correction) => {
+    const correctionId = correction._id || correction.id
+    const reply = String(
+      replyDrafts[correctionId] ?? correction.vendorReply ?? ''
+    ).trim()
+    if (!correctionId || !reply) {
+      setError('Enter a response before saving.')
+      return
+    }
+    if (reply.length > MAX_CORRECTION_REPLY_LENGTH) {
+      setError(`Your response cannot exceed ${MAX_CORRECTION_REPLY_LENGTH} characters.`)
+      return
+    }
+
+    setReplySaving(String(correctionId))
+    setError('')
+    try {
+      const response = await authenticatedFetch(
+        `${API_BASE_URL}/invitations/${token}/corrections/${correctionId}/reply`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${registrationToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ reply }),
+        }
+      )
+      const result = await readJson(response)
+      setCorrections((current) => current.map((item) => (
+        String(item._id || item.id) === String(correctionId)
+          ? {
+              ...item,
+              vendorReply: result.correction.vendorReply,
+              vendorReplyAt: result.correction.vendorReplyAt,
+            }
+          : item
+      )))
+      setReplyDrafts((current) => ({ ...current, [correctionId]: reply }))
+      setEditingReplyId('')
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to save your response.')
+    } finally {
+      setReplySaving('')
+    }
+  }
+
+  const openDocument = (fieldName, document) => {
+    if (!document) {
+      setDocumentError('This document is unavailable.')
+      return
+    }
+
+    setDocumentError('')
+    const invitationId = invitation?.id || invitation?._id || token
+    const url = new URL(
+      `${API_BASE_URL}/invitations/vendor/${encodeURIComponent(invitationId)}/documents/${encodeURIComponent(fieldName)}`,
+      window.location.origin
+    )
+    setPreviewDocument({
+      name: document.originalName || document.filename || 'Vendor document',
+      fileName: document.originalName || document.filename || 'Vendor document',
+      contentType: document.mimeType || '',
+      url: url.href,
+    })
+  }
+
+  const previewSelectedDocument = (file) => {
+    setDocumentError('')
+    setPreviewDocument({
+      name: file.name,
+      fileName: file.name,
+      contentType: file.type,
+      url: URL.createObjectURL(file),
+    })
+  }
+
   useEffect(() => {
-    if (!dirty || loadingDraft || !editable || submitted) return undefined
+    const hasUploadingDocuments = Object.values(uploadingDocuments).some(Boolean)
+    const hasFailedPendingUpload = Object.keys(selectedFiles).some(
+      (id) => Boolean(documentUploadErrors[id])
+    )
+    if (
+      !dirty ||
+      loadingDraft ||
+      !editable ||
+      submitted ||
+      hasUploadingDocuments ||
+      hasFailedPendingUpload
+    ) {
+      return undefined
+    }
 
     const timer = window.setTimeout(() => {
       setSaving(true)
@@ -565,12 +832,29 @@ export default function VendorAorfWizard({
       saveDraft(formData, selectedFiles)
         .catch((requestError) => {
           setError(requestError.message || 'Unable to save your draft.')
+          setDocumentUploadErrors((current) => {
+            const updated = { ...current }
+            Object.keys(selectedFiles).forEach((id) => {
+              updated[id] = requestError.message || 'Unable to upload this document.'
+            })
+            return updated
+          })
         })
         .finally(() => setSaving(false))
     }, 800)
 
     return () => window.clearTimeout(timer)
-  }, [dirty, editable, formData, loadingDraft, saveDraft, selectedFiles, submitted])
+  }, [
+    dirty,
+    editable,
+    formData,
+    loadingDraft,
+    saveDraft,
+    selectedFiles,
+    submitted,
+    documentUploadErrors,
+    uploadingDocuments,
+  ])
 
   const markDirty = () => {
     version.current += 1
@@ -578,22 +862,280 @@ export default function VendorAorfWizard({
     setError('')
   }
 
-  const handleFieldChange = (event) => {
-    const { name, value, type, checked } = event.target
+  const lookupPostalCode = async () => {
+    const postalCode = String(formData.postalCode || '').trim()
+    const country = countries.find((item) => item.name === formData.country)
+    if (!postalCode || !country) return null
+    if (
+      ['success', 'applied', 'not-found'].includes(postalLookup.status) &&
+      postalLookup.postalCode === postalCode &&
+      postalLookup.country === country.name
+    ) {
+      return null
+    }
+
+    postalLookupRequest.current.controller?.abort()
+    const requestId = postalLookupRequest.current.id + 1
+    const controller = new AbortController()
+    postalLookupRequest.current = { id: requestId, controller }
+    setPostalLookup({ status: 'loading', message: 'Looking up postal code…' })
+
+    try {
+      const response = await fetch(
+        `${COUNTRIES_API_URL}/postal/${country.alpha2Code}/${encodeURIComponent(postalCode)}`,
+        { signal: controller.signal }
+      )
+      if (requestId !== postalLookupRequest.current.id) return null
+      if (response.status === 404) {
+        setPostalLookup({
+          status: 'not-found',
+          postalCode,
+          country: country.name,
+          message: `Postal code ${postalCode} was not found for ${country.name}. Please verify it or enter the location manually.`,
+        })
+        return null
+      }
+      if (!response.ok) throw new Error('Postal code lookup is unavailable for this location.')
+      const places = await response.json()
+      if (requestId !== postalLookupRequest.current.id) return null
+      if (!Array.isArray(places) || places.length === 0) {
+        setPostalLookup({
+          status: 'not-found',
+          postalCode,
+          country: country.name,
+          message: `No location was found for postal code ${postalCode}. Please verify it or enter the location manually.`,
+        })
+        return null
+      }
+      const place = places[0]
+      const city = place.placeName || ''
+      const stateRegion = place.admin1?.name || ''
+      if (!city && !stateRegion) {
+        setPostalLookup({
+          status: 'error',
+          postalCode,
+          country: country.name,
+          message: `Postal code ${postalCode} was found, but no city or region details were returned. Enter the location manually.`,
+        })
+        return null
+      }
+      setPostalLookup({
+        status: 'success',
+        postalCode,
+        country: country.name,
+        city,
+        stateRegion,
+        message: [city, stateRegion].filter(Boolean).join(', '),
+      })
+      return null
+    } catch (requestError) {
+      if (
+        requestError.name === 'AbortError' ||
+        requestId !== postalLookupRequest.current.id
+      ) return null
+      setPostalLookup({
+        status: 'error',
+        postalCode,
+        country: country.name,
+        message: `We couldn't verify postal code ${postalCode}. ${requestError.message || 'Please verify it or enter the location manually.'}`,
+      })
+      return null
+    } finally {
+      if (requestId === postalLookupRequest.current.id) {
+        postalLookupRequest.current = { id: requestId, controller: null }
+      }
+    }
+  }
+
+  const applyPostalSuggestion = () => {
+    const country = countries.find((item) => item.name === formData.country)
+    if (
+      postalLookup.status !== 'success' ||
+      postalLookup.postalCode !== String(formData.postalCode || '').trim() ||
+      postalLookup.country !== country?.name
+    ) return
+
     setFormData((previous) => ({
       ...previous,
-      [name]: type === 'checkbox' ? checked : value,
+      ...(postalLookup.city ? { city: postalLookup.city } : {}),
+      ...(postalLookup.stateRegion ? { stateRegion: postalLookup.stateRegion } : {}),
     }))
+    setErrors((previous) => ({
+      ...previous,
+      ...(postalLookup.city ? { city: '' } : {}),
+      ...(postalLookup.stateRegion ? { stateRegion: '' } : {}),
+    }))
+    setPostalLookup({
+      ...postalLookup,
+      status: 'applied',
+      message: `Added ${[postalLookup.city, postalLookup.stateRegion].filter(Boolean).join(', ')} from the postal-code lookup.`,
+    })
+    markDirty()
+  }
+
+  const lookupIfsc = async (value) => {
+    const code = normalizeIfsc(value)
+    if (!code) return null
+    if (ifscLookup.code === code && ifscLookup.status === 'success') {
+      return {
+        bankName: formData.bankName,
+        branch: formData.branch,
+        bankAddress: formData.bankAddress,
+        bankCity: formData.bankCity,
+        bankDistrict: formData.bankDistrict,
+        bankState: formData.bankState,
+      }
+    }
+    if (!ifscPattern.test(code)) {
+      setIfscLookup({
+        code,
+        status: 'invalid',
+        message: 'Enter a valid 11-character IFSC code.',
+      })
+      return null
+    }
+
+    ifscLookupRequest.current.controller?.abort()
+    const requestId = ifscLookupRequest.current.id + 1
+    const controller = new AbortController()
+    ifscLookupRequest.current = { id: requestId, controller }
+    setIfscLookup({ code, status: 'loading', message: 'Verifying IFSC code…' })
+
+    try {
+      const response = await fetch(
+        `${IFSC_API_URL}/${encodeURIComponent(code)}`,
+        { signal: controller.signal }
+      )
+      const details = await response.json().catch(() => null)
+      if (!response.ok || normalizeIfsc(details?.IFSC) !== code) {
+        throw new Error('IFSC code was not found. Check the code and try again.')
+      }
+      if (requestId !== ifscLookupRequest.current.id) return null
+
+      const bankDetails = {
+        bankName: details.BANK || formData.bankName || '',
+        branch: details.BRANCH || formData.branch || '',
+        bankAddress: details.ADDRESS || formData.bankAddress || '',
+        bankCity: details.CITY || formData.bankCity || '',
+        bankDistrict: details.DISTRICT || formData.bankDistrict || '',
+        bankState: details.STATE || formData.bankState || '',
+        paymentCurrency: 'INR',
+      }
+      setFormData((previous) => ({ ...previous, ...bankDetails }))
+      version.current += 1
+      setDirty(true)
+      setIfscLookup({
+        code,
+        status: 'success',
+        message: `Verified · ${details.BANK}${details.BRANCH ? ` · ${details.BRANCH}` : ''}`,
+      })
+      setErrors((previous) => ({ ...previous, ifsc: '' }))
+      return bankDetails
+    } catch (requestError) {
+      if (
+        requestError.name === 'AbortError' ||
+        requestId !== ifscLookupRequest.current.id
+      ) return null
+      setIfscLookup({
+        code,
+        status: 'error',
+        message: requestError.message || 'Unable to verify this IFSC code.',
+      })
+      return null
+    } finally {
+      if (requestId === ifscLookupRequest.current.id) {
+        ifscLookupRequest.current = { id: requestId, controller: null }
+      }
+    }
+  }
+
+  const handleFieldChange = (event) => {
+    const { name, type, checked } = event.target
+    const value = name === 'ifsc'
+      ? normalizeIfsc(event.target.value)
+      : event.target.value
+    if (name === 'country') {
+      const request = postalLookupRequest.current
+      request.controller?.abort()
+      postalLookupRequest.current = { id: request.id + 1, controller: null }
+      setPostalLookup({ status: 'idle', message: '' })
+      const selectedCountry = countries.find((country) => country.name === value)
+      const callingCode = selectedCountry?.callingCodes.find((code) => /\d/.test(code))
+      setFormData((previous) => ({
+        ...previous,
+        country: value,
+        countryCode: callingCode ? `+${callingCode.replace(/\D/g, '')}` : previous.countryCode,
+        city: '',
+        stateRegion: '',
+        postalCode: '',
+      }))
+    } else if (name === 'postalCode') {
+      const request = postalLookupRequest.current
+      request.controller?.abort()
+      postalLookupRequest.current = { id: request.id + 1, controller: null }
+      setPostalLookup({ status: 'idle', message: '' })
+      setFormData((previous) => ({
+        ...previous,
+        [name]: value,
+      }))
+    } else if (name === 'city' || name === 'stateRegion') {
+      setPostalLookup((current) => current.status === 'applied'
+        ? { ...current, status: 'success' }
+        : current)
+      setFormData((previous) => ({
+        ...previous,
+        [name]: value,
+      }))
+    } else if (name === 'accountNumber') {
+      setFormData((previous) => ({
+        ...previous,
+        accountNumber: value,
+        accountNumberConfirm: '',
+      }))
+      setErrors((previous) => ({
+        ...previous,
+        accountNumberConfirm: '',
+      }))
+    } else {
+      setFormData((previous) => ({
+        ...previous,
+        [name]: type === 'checkbox' ? checked : value,
+      }))
+    }
+    if (name === 'ifsc') {
+      const request = ifscLookupRequest.current
+      request.controller?.abort()
+      ifscLookupRequest.current = { id: request.id + 1, controller: null }
+      setIfscLookup({ code: '', status: 'idle', message: '' })
+    }
     setErrors((previous) => ({ ...previous, [name]: '' }))
     markDirty()
   }
 
-  const validateStep = (index, includeDocuments = false) => {
+  const validateStep = async (index, includeDocuments = false) => {
     const nextErrors = {}
+    let validatedData = { ...formData }
+
+    if (steps[index].fields.some((field) => field.name === 'postalCode')) {
+      await lookupPostalCode()
+    }
+
+    if (steps[index].fields.some((field) => field.name === 'ifsc')) {
+      const bankDetails = await lookupIfsc(formData.ifsc)
+      if (bankDetails) {
+        validatedData = { ...validatedData, ...bankDetails }
+      } else {
+        nextErrors.ifsc = ifscPattern.test(normalizeIfsc(formData.ifsc))
+          ? 'Verify this IFSC code before continuing.'
+          : 'Enter a valid 11-character IFSC code.'
+      }
+    }
+
     steps[index].fields.forEach((field) => {
-      const value = formData[field.name]
+      if (field.name === 'ifsc' && nextErrors.ifsc) return
+      const value = validatedData[field.name]
       if (
-        (field.required || field.requiredWhen?.(formData)) &&
+        (field.required || field.requiredWhen?.(validatedData)) &&
         (field.type === 'checkbox' ? value !== true : !String(value || '').trim())
       ) {
         nextErrors[field.name] = 'This field is required.'
@@ -616,33 +1158,50 @@ export default function VendorAorfWizard({
     }
 
     setErrors((previous) => ({ ...previous, ...nextErrors }))
-    return Object.keys(nextErrors).length === 0
+    return {
+      valid: Object.keys(nextErrors).length === 0,
+      data: validatedData,
+    }
   }
 
   const saveBeforeContinue = async () => {
     const currentStep = steps[stepIndex]
-    if (!validateStep(
+    const validation = await validateStep(
       stepIndex,
       currentStep.key === 'documents' || stepIndex === steps.length - 1
-    )) return false
+    )
+    if (!validation.valid) return null
+    const dataToSave = validation.data
+    const hasAutofill = Object.keys(dataToSave).some(
+      (field) => dataToSave[field] !== formData[field]
+    )
 
-    if (dirty || Object.keys(selectedFiles).length > 0) {
+    if (dirty || hasAutofill || Object.keys(selectedFiles).length > 0) {
       setSaving(true)
       try {
-        await saveDraft(formData, selectedFiles)
+        await saveDraft(dataToSave, selectedFiles)
       } catch (requestError) {
         setError(requestError.message || 'Unable to save your draft.')
-        return false
+        return null
       } finally {
         setSaving(false)
       }
     }
-    return true
+    return dataToSave
   }
 
   const handleContinue = async () => {
-    const canContinue = await saveBeforeContinue()
-    if (!canContinue) return
+    if (
+      stepIndex === steps.length - 1 &&
+      sectionChecks.some((section) => section.missingItems.length > 0)
+    ) {
+      setSubmitBlockedOpen(true)
+      setError('')
+      return
+    }
+
+    const validatedData = await saveBeforeContinue()
+    if (!validatedData) return
 
     if (stepIndex < steps.length - 1) {
       setStepIndex((current) => current + 1)
@@ -650,8 +1209,8 @@ export default function VendorAorfWizard({
       return
     }
 
-    const missingField = requiredDataFields(steps, formData).find((field) => {
-      const value = formData[field]
+    const missingField = requiredDataFields(steps, validatedData).find((field) => {
+      const value = validatedData[field]
       return typeof value === 'boolean' ? !value : !String(value || '').trim()
     })
     if (missingField) {
@@ -669,7 +1228,7 @@ export default function VendorAorfWizard({
 
     if (
       template === 'Domestic' &&
-      formData.accountNumber !== formData.accountNumberConfirm
+      validatedData.accountNumber !== validatedData.accountNumberConfirm
     ) {
       setStepIndex(3)
       setErrors((previous) => ({
@@ -684,7 +1243,7 @@ export default function VendorAorfWizard({
     setError('')
     try {
       const payload = new FormData()
-      payload.append('registrationData', JSON.stringify(formData))
+      payload.append('registrationData', JSON.stringify(validatedData))
       const documentRows = requestedDocuments.map((document) => ({
         label: document.name,
         fileName: selectedFiles[document.id]?.name ||
@@ -693,14 +1252,15 @@ export default function VendorAorfWizard({
           savedDocuments[`requestDoc_${document.id}`] ||
           '',
       }))
-      const registrationPdf = await createRegistrationPdf(steps, formData, documentRows)
+      const registrationPdf = await createRegistrationPdf(steps, validatedData, documentRows)
       payload.append('registrationPdf', registrationPdf, 'registration.pdf')
-      const response = await fetch(`${API_BASE_URL}/invitations/${token}/submit`, {
+      const response = await authenticatedFetch(`${API_BASE_URL}/invitations/${token}/submit`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${registrationToken}` },
         body: payload,
       })
       const result = await readJson(response)
+      setSavedDocuments(result.data?.documents || {})
       setCorrections((current) => current.map((correction) => ({
         ...correction,
         status: 'addressed',
@@ -711,6 +1271,25 @@ export default function VendorAorfWizard({
       setError(requestError.message || 'Unable to submit your registration.')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const uploadDocumentFile = async (documentId, file) => {
+    setSelectedFiles((previous) => ({ ...previous, [documentId]: file }))
+    setErrors((previous) => ({ ...previous, [`requestDoc_${documentId}`]: '' }))
+    setDocumentUploadErrors((previous) => ({ ...previous, [documentId]: '' }))
+    setUploadingDocuments((previous) => ({ ...previous, [documentId]: true }))
+    setError('')
+    markDirty()
+
+    try {
+      await saveDraft(formData, { [documentId]: file })
+    } catch (requestError) {
+      const message = requestError.message || 'Unable to upload this document.'
+      setDocumentUploadErrors((previous) => ({ ...previous, [documentId]: message }))
+      setError(message)
+    } finally {
+      setUploadingDocuments((previous) => ({ ...previous, [documentId]: false }))
     }
   }
 
@@ -735,9 +1314,7 @@ export default function VendorAorfWizard({
       return
     }
 
-    setSelectedFiles((previous) => ({ ...previous, [documentId]: file }))
-    setErrors((previous) => ({ ...previous, [`requestDoc_${documentId}`]: '' }))
-    markDirty()
+    uploadDocumentFile(documentId, file)
   }
 
   const handleManualSave = async () => {
@@ -753,32 +1330,44 @@ export default function VendorAorfWizard({
   }
 
   const currentStep = steps[stepIndex]
-  const sectionProgress = steps.map((step) => {
+  const hasUploadingDocuments = Object.values(uploadingDocuments).some(Boolean)
+  const sectionChecks = steps.map((step) => {
     const requiredFields = step.fields.filter(
       (field) => field.required || field.requiredWhen?.(formData)
     )
-    const documentCount = step.key === 'documents' ? requestedDocuments.length : 0
-    const completeFields = requiredFields.filter((field) => {
-      const value = formData[field.name]
-      return field.type === 'checkbox'
-        ? value === true
-        : Boolean(String(value || '').trim())
-    }).length
-    const completeDocuments = step.key === 'documents'
-      ? requestedDocuments.filter((document) => (
-          selectedFiles[document.id] ||
-          savedDocuments[`requestDoc_${document.id}`]
-        )).length
-      : 0
-    const total = requiredFields.length + documentCount
-    const completed = completeFields + completeDocuments
+    const missingFields = requiredFields
+      .filter((field) => {
+        const value = formData[field.name]
+        return field.type === 'checkbox'
+          ? value !== true
+          : !String(value ?? '').trim()
+      })
+      .map((field) => field.label)
+    const missingDocuments = step.key === 'documents'
+      ? requestedDocuments
+          .filter((document) => !savedDocuments[`requestDoc_${document.id}`])
+          .map((document) => document.name)
+      : []
+    const missingItems = [...missingFields, ...missingDocuments]
+    const total = requiredFields.length +
+      (step.key === 'documents' ? requestedDocuments.length : 0)
+    const completed = total - missingItems.length
     return {
+      step,
+      missingItems,
       completed,
       total,
-      done: total > 0 && completed === total,
+      done: total > 0 && missingItems.length === 0,
     }
   })
-  const completedSections = sectionProgress.filter((progress) => progress.done).length
+  const sectionProgress = sectionChecks
+  const incompleteSections = sectionChecks
+    .map((section, index) => ({ ...section, index }))
+    .filter((section) => section.missingItems.length > 0)
+  const canSubmitRegistration = incompleteSections.length === 0
+  const completedSections = sectionProgress.filter(
+    (progress) => progress.done || progress.total === 0
+  ).length
   const progressPercent = steps.length
     ? Math.round((completedSections / steps.length) * 100)
     : 0
@@ -787,6 +1376,19 @@ export default function VendorAorfWizard({
       .filter((correction) => correction.status !== 'addressed')
       .map((correction) => Number(correction.step))
   )
+  const getSectionStatusLabel = (index) => {
+    const progress = sectionProgress[index]
+    const step = steps[index]
+    if (flaggedSections.has(step.sectionNumber)) return 'Review requested'
+    if (progress.total === 0) return 'Not required'
+    if (progress.done) return `Complete · ${progress.completed}/${progress.total}`
+    if (progress.completed > 0) return `In progress · ${progress.completed}/${progress.total}`
+    return `Not started · 0/${progress.total}`
+  }
+  const mobileSectionOptions = steps.map((step, index) => ({
+    value: String(index),
+    label: `Section ${String(step.sectionNumber).padStart(2, '0')} · ${step.title} — ${getSectionStatusLabel(index)}`,
+  }))
   const currentCorrections = corrections.filter(
     (correction) => Number(correction.step) === currentStep?.sectionNumber
   )
@@ -798,11 +1400,177 @@ export default function VendorAorfWizard({
       })
     : 'Not specified'
   const openSection = (index) => {
+    setSubmitBlockedOpen(false)
+    setExpandedFeedbackId('')
     setStepIndex(index)
     setShowOverview(false)
     setError('')
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById('vendor-registration-current-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+  const returnToOverview = () => {
+    setShowOverview(true)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
+  const renderReviewerCorrection = (correction, index, canReply) => {
+    const correctionId = correction._id || correction.id
+    const itemKey = String(
+      correctionId || `${correction.fieldKey}-${correction.revision}-${index}`
+    )
+    const expanded = expandedFeedbackId === itemKey
+    const sectionIndex = steps.findIndex(
+      (step) => step.sectionNumber === Number(correction.step)
+    )
+    const reply = replyDrafts[itemKey] ?? correction.vendorReply ?? ''
+    const editingReply = editingReplyId === itemKey
+
+    return (
+      <li key={itemKey} className="min-w-0 overflow-hidden rounded-xl border border-amber-200 bg-white/70">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={`reviewer-feedback-${index}`}
+          onClick={() => setExpandedFeedbackId(expanded ? '' : itemKey)}
+          className="flex w-full min-w-0 items-center justify-between gap-3 p-3 text-left transition hover:bg-amber-100/70 sm:p-4"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block break-words text-sm font-semibold">
+              {correction.label || correction.fieldKey}
+            </span>
+            <span className="mt-1 block break-words text-xs text-amber-900/80">
+              {correction.category || 'Correction requested'}
+              {correction.vendorReply ? ' · Response saved' : ''}
+            </span>
+          </span>
+          <ChevronDown
+            size={18}
+            className={`shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+        {expanded && (
+          <div
+            id={`reviewer-feedback-${index}`}
+            className="min-w-0 space-y-3 border-t border-amber-200 px-3 py-3 sm:px-4"
+          >
+            {correction.comment && (
+              <p className="break-words text-sm leading-6">
+                {correction.comment}
+              </p>
+            )}
+            {sectionIndex >= 0 && canReply && (
+              <button
+                type="button"
+                onClick={() => openSection(sectionIndex)}
+                className="text-xs font-semibold underline underline-offset-2"
+              >
+                Open section {correction.step}
+              </button>
+            )}
+            {correction.vendorReply && !editingReply && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-emerald-900">
+                    Response saved
+                  </p>
+                  {canReply && correctionId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyDrafts((current) => ({
+                          ...current,
+                          [itemKey]: correction.vendorReply,
+                        }))
+                        setEditingReplyId(itemKey)
+                      }}
+                      className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      Edit response
+                    </button>
+                  )}
+                </div>
+                <p className="mt-2 break-words text-sm leading-6 text-emerald-950">
+                  {correction.vendorReply}
+                </p>
+              </div>
+            )}
+            {canReply && correctionId && (!correction.vendorReply || editingReply) && (
+              <div className="min-w-0">
+                <label
+                  className="grid min-w-0 gap-1.5 text-xs font-semibold"
+                  htmlFor={`correction-reply-${itemKey}`}
+                >
+                  Your response
+                  <span className="font-normal text-amber-900/80">
+                    Up to {MAX_CORRECTION_REPLY_LENGTH} characters
+                  </span>
+                  <textarea
+                    id={`correction-reply-${itemKey}`}
+                    value={reply}
+                    maxLength={MAX_CORRECTION_REPLY_LENGTH}
+                    rows={3}
+                    onChange={(event) => {
+                      setReplyDrafts((current) => ({
+                        ...current,
+                        [itemKey]: event.target.value,
+                      }))
+                    }}
+                    className="w-full min-w-0 resize-y rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    placeholder="Add a brief response to this correction."
+                  />
+                </label>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-normal text-amber-900/80">
+                    {reply.length}/{MAX_CORRECTION_REPLY_LENGTH}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => saveCorrectionReply(correction)}
+                    disabled={
+                      replySaving === String(correctionId) ||
+                      !reply.trim() ||
+                      reply.trim() === String(correction.vendorReply || '').trim()
+                    }
+                    className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {replySaving === String(correctionId) ? 'Saving response…' : 'Save response'}
+                  </button>
+                  {correction.vendorReply && editingReply && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyDrafts((current) => ({
+                          ...current,
+                          [itemKey]: correction.vendorReply,
+                        }))
+                        setEditingReplyId('')
+                      }}
+                      className="rounded-lg px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </li>
+    )
+  }
+
+  useEffect(() => {
+    if (!submitBlockedOpen) return undefined
+
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setSubmitBlockedOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [submitBlockedOpen])
 
   if (loadingDraft) {
     return (
@@ -815,30 +1583,215 @@ export default function VendorAorfWizard({
   }
 
   if (submitted || !editable) {
+    const submittedStatuses = new Set([
+      'Under Review',
+      'Completed',
+      'Rejected',
+      'ERP Pending',
+      'ERP Failed',
+      'Vendor Created',
+    ])
+    const registrationSubmitted = submitted || submittedStatuses.has(invitation?.status)
+    const invitationExpired = invitation?.status === 'Expired'
+    const readOnlyStep = steps[stepIndex] || steps[0]
+    const submittedDocuments = Object.entries(savedDocuments)
+      .filter(([, document]) => Boolean(document))
+
     return (
       <div className="aorf-portal min-h-screen">
-        <VendorPortalHeader />
-        <main className="mx-auto max-w-4xl px-4 py-12 sm:px-7">
-          <section className="rounded-3xl border border-border bg-card px-6 py-12 text-center shadow-card sm:px-12">
-            <div className="mx-auto grid size-16 place-items-center rounded-full bg-emerald-100 text-emerald-700">
-              <Check size={30} />
+        <VendorPortalHeader onLogout={onLogout} />
+        <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-7 sm:py-9">
+          <section className="rounded-3xl border border-border bg-card p-5 shadow-card sm:p-8">
+            <div className="flex flex-wrap items-start justify-between gap-5">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-primary">
+                  {invitation?.reference || 'Associate Registration Request'}
+                </p>
+                <h1 className="mt-2 text-2xl font-bold sm:text-3xl">
+                  {registrationSubmitted
+                    ? 'Registration submitted successfully'
+                    : invitationExpired
+                      ? 'Registration expired · view only'
+                      : `Registration ${invitation?.status || 'is locked'}`}
+                </h1>
+                <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
+                  {registrationSubmitted
+                    ? 'Your submitted details are available to view. Contact DMC if you need help with this request.'
+                    : invitationExpired
+                      ? 'Your saved registration is available in view-only mode because this invitation has expired. Contact the invitation sender to extend it if changes are needed.'
+                      : 'This registration is currently view-only.'}
+                  {invitation?.erpCode ? ` Vendor code: ${invitation.erpCode}.` : ''}
+                </p>
+              </div>
+              {invitation?.expiresAt && (
+                <div className="shrink-0 rounded-2xl bg-secondary/70 px-4 py-3 text-sm">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-secondary-foreground">
+                    Invitation expiry
+                  </p>
+                  <p className="mt-1 font-bold">{expiryLabel}</p>
+                </div>
+              )}
             </div>
-            <h1 className="mt-5 text-2xl font-bold">
-              {invitation?.status === 'Under Review' || submitted
-                ? 'Registration submitted successfully!'
-                : `Registration ${invitation?.status || 'is locked'}`}
-            </h1>
-            <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
-              {invitation?.status === 'Under Review' || submitted
-                ? 'Your details have been received by DMC and are under review.'
-                : 'Editing is locked for this request.'}
-              {invitation?.erpCode ? ` Vendor code: ${invitation.erpCode}.` : ''}
-            </p>
-            <p className="mt-8 text-xs text-muted-foreground">
-              {invitation?.reference || 'Associate Registration Request'}
-            </p>
           </section>
+
+          {(vendorReviewNotes || corrections.length > 0) && (
+            <aside className="min-w-0 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 sm:p-5">
+              <div className="flex min-w-0 items-start gap-2 sm:gap-3">
+                <AlertCircle size={19} className="mt-0.5 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-bold">Reviewer feedback</h2>
+                  {vendorReviewNotes && <p className="mt-1 break-words whitespace-pre-line">{vendorReviewNotes}</p>}
+                  {corrections.length > 0 && (
+                    <ul className="mt-3 grid min-w-0 gap-2">
+                      {corrections.map((correction, index) =>
+                        renderReviewerCorrection(correction, index, false)
+                      )}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </aside>
+          )}
+
+          {error && (
+            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="grid gap-4 lg:grid-cols-[minmax(220px,280px)_minmax(0,1fr)] lg:items-start">
+            <nav
+              aria-label="Registration sections"
+              className="flex gap-2 overflow-x-auto pb-2 lg:sticky lg:top-6 lg:block lg:space-y-2 lg:overflow-visible lg:pb-0"
+            >
+              {steps.map((step, index) => {
+                const SectionIcon = sectionIcons[step.key] || Files
+                const selected = index === stepIndex
+
+                return (
+                  <button
+                    key={step.key}
+                    type="button"
+                    aria-current={selected ? 'step' : undefined}
+                    onClick={() => setStepIndex(index)}
+                    className={`flex min-w-[210px] flex-1 items-center gap-3 rounded-2xl border p-3 text-left transition lg:min-w-0 lg:w-full ${
+                      selected
+                        ? 'border-primary bg-primary/5 text-primary shadow-sm'
+                        : 'border-border bg-card text-foreground hover:bg-muted/70'
+                    }`}
+                  >
+                    <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${
+                      selected ? 'bg-primary text-white' : 'bg-muted text-muted-foreground'
+                    }`}>
+                      <SectionIcon size={17} aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold">{step.title}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {step.key === 'documents'
+                          ? `${submittedDocuments.length} files`
+                          : `${step.fields.filter((field) => field.name !== 'accountNumberConfirm').length} details`}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </nav>
+
+            {readOnlyStep && (
+              <section
+                aria-labelledby="read-only-section-title"
+                className="min-w-0 rounded-3xl border border-border bg-card p-5 shadow-card sm:p-8"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                      Registration details
+                    </p>
+                    <h2 id="read-only-section-title" className="mt-1 text-xl font-bold sm:text-2xl">
+                      {readOnlyStep.title}
+                    </h2>
+                    <p className="mt-1 text-sm text-muted-foreground">{readOnlyStep.subtitle}</p>
+                  </div>
+                  <span className="rounded-full border border-border bg-muted/50 px-3 py-1 text-xs font-semibold text-muted-foreground">
+                    View only
+                  </span>
+                </div>
+
+                {readOnlyStep.key === 'documents' ? (
+                  <div className="mt-5 space-y-3">
+                    {submittedDocuments.map(([fieldName, document]) => (
+                      <div
+                        key={fieldName}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border p-4"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary/70 text-primary">
+                            <Files size={18} aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block break-words text-sm font-semibold">
+                              {document.originalName || document.filename || fieldName}
+                            </span>
+                            <span className="mt-1 block text-xs text-muted-foreground">
+                              Submitted document
+                            </span>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openDocument(fieldName, document)}
+                          className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                        >
+                          <Eye size={15} aria-hidden="true" />
+                          View document
+                        </button>
+                      </div>
+                    ))}
+                    {submittedDocuments.length === 0 && (
+                      <p className="rounded-2xl bg-muted/50 p-4 text-sm text-muted-foreground">
+                        No documents are available for this registration.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+                    {readOnlyStep.fields
+                      .filter((field) => field.name !== 'accountNumberConfirm')
+                      .map((field) => {
+                        const value = formData[field.name]
+                        const displayValue = value === undefined || value === null || value === ''
+                          ? 'Not provided'
+                          : typeof value === 'boolean'
+                            ? value ? 'Yes' : 'No'
+                            : Array.isArray(value)
+                              ? value.join(', ')
+                              : typeof value === 'object'
+                                ? Object.values(value).filter(Boolean).join(', ')
+                                : String(value)
+
+                        return (
+                          <div key={field.name} className="min-w-0 rounded-2xl border border-border bg-muted/30 p-4">
+                            <dt className="text-xs font-semibold text-muted-foreground">{field.label}</dt>
+                            <dd className="mt-1 break-words text-sm font-medium text-foreground">
+                              {displayValue}
+                            </dd>
+                          </div>
+                        )
+                      })}
+                  </dl>
+                )}
+              </section>
+            )}
+          </div>
         </main>
+        {previewDocument && (
+          <DocumentPreview
+            document={previewDocument}
+            accessToken={registrationToken}
+            onClose={() => setPreviewDocument(null)}
+          />
+        )}
       </div>
     )
   }
@@ -846,7 +1799,7 @@ export default function VendorAorfWizard({
   if (!currentStep) {
     return (
       <div className="aorf-portal min-h-screen">
-        <VendorPortalHeader />
+        <VendorPortalHeader onLogout={onLogout} />
         <main className="mx-auto max-w-4xl px-4 py-12 sm:px-7">
           <p className="rounded-2xl border border-red-200 bg-card p-6 text-sm text-red-700" role="alert">
             Unable to open this registration section. Refresh the invitation to continue.
@@ -858,9 +1811,10 @@ export default function VendorAorfWizard({
 
   return (
     <div className="aorf-portal min-h-screen">
-      <VendorPortalHeader />
+      <VendorPortalHeader onLogout={onLogout} />
       <main className="mx-auto max-w-7xl px-4 py-7 sm:px-7 sm:py-9">
-        <div className="mb-6 rounded-3xl border border-border bg-card p-6 shadow-card sm:p-8">
+        {showOverview && (
+          <div className="mb-6 rounded-3xl border border-border bg-card p-6 shadow-card sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div>
               <p className="text-sm font-semibold text-primary">
@@ -907,39 +1861,21 @@ export default function VendorAorfWizard({
               />
             </div>
           </div>
-        </div>
+          </div>
+        )}
 
-        {(vendorReviewNotes || corrections.length > 0) && (
-          <aside className="mb-6 rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm text-amber-950">
-            <div className="flex items-start gap-3">
+        {showOverview && (vendorReviewNotes || corrections.length > 0) && (
+          <aside className="mb-6 min-w-0 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 sm:p-5">
+            <div className="flex min-w-0 items-start gap-2 sm:gap-3">
               <AlertCircle size={19} className="mt-0.5 shrink-0" />
-              <div>
+              <div className="min-w-0 flex-1">
                 <h2 className="font-bold">Reviewer feedback</h2>
-                {vendorReviewNotes && <p className="mt-1 whitespace-pre-line">{vendorReviewNotes}</p>}
+                {vendorReviewNotes && <p className="mt-1 break-words whitespace-pre-line">{vendorReviewNotes}</p>}
                 {corrections.length > 0 && (
-                  <ul className="mt-3 space-y-2">
-                    {corrections.map((correction, index) => {
-                      const sectionIndex = steps.findIndex(
-                        (step) => step.sectionNumber === Number(correction.step)
-                      )
-                      return (
-                        <li key={`${correction.fieldKey}-${correction.revision}-${index}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span>
-                            <strong>{correction.label || correction.fieldKey}</strong>
-                            {correction.comment ? `: ${correction.comment}` : ''}
-                          </span>
-                          {sectionIndex >= 0 && (
-                            <button
-                              type="button"
-                              onClick={() => openSection(sectionIndex)}
-                              className="font-semibold underline underline-offset-2"
-                            >
-                              Open section {correction.step}
-                            </button>
-                          )}
-                        </li>
-                      )
-                    })}
+                  <ul className="mt-3 grid min-w-0 gap-2">
+                    {corrections.map((correction, index) =>
+                      renderReviewerCorrection(correction, index, editable)
+                    )}
                   </ul>
                 )}
               </div>
@@ -971,14 +1907,23 @@ export default function VendorAorfWizard({
                 const Icon = sectionIcons[step.key] || Files
                 const progress = sectionProgress[index]
                 const flagged = flaggedSections.has(step.sectionNumber)
+                const incomplete = progress.total > 0 && !progress.done
                 return (
                   <button
                     key={step.key}
                     type="button"
                     onClick={() => openSection(index)}
-                    className="group flex w-full items-center gap-4 rounded-2xl border border-border bg-card p-4 text-left shadow-card transition hover:border-primary/60 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
+                    className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left shadow-card transition hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5 ${
+                      incomplete
+                        ? ' bg-amber-50/70 hover:border-amber-400'
+                        : 'border-border bg-card hover:border-primary/60'
+                    }`}
                   >
-                    <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-secondary text-secondary-foreground">
+                    <span className={`grid size-11 shrink-0 place-items-center rounded-2xl ${
+                      incomplete
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-secondary text-secondary-foreground'
+                    }`}>
                       <Icon size={21} />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -1003,6 +1948,10 @@ export default function VendorAorfWizard({
                         <span className="inline-flex items-center gap-1.5 text-emerald-700">
                           <CheckCircle2 size={14} /> <span className="hidden sm:inline">Complete</span>
                         </span>
+                      ) : progress.total === 0 ? (
+                        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                          <Clock3 size={14} /> <span className="hidden sm:inline">Not required</span>
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                           <Clock3 size={14} /> <span className="hidden sm:inline">{progress.completed}/{progress.total || 0} required items</span>
@@ -1016,10 +1965,125 @@ export default function VendorAorfWizard({
             </div>
           </section>
         ) : (
-          <div className="mx-auto w-full max-w-4xl">
-            <section className="overflow-hidden rounded-3xl border border-border bg-card shadow-card">
-              <div className="border-b border-border px-5 py-6 sm:px-8">
-                <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="mx-auto w-full max-w-7xl lg:grid lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start lg:gap-6">
+            <aside className="sticky top-6 hidden lg:block">
+              <div className="max-h-[calc(100vh-3rem)] overflow-y-auto rounded-2xl border border-border bg-card p-4 shadow-card">
+                <div className="mb-4">
+                  <h2 className="text-sm font-bold">Registration sections</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {completedSections} of {steps.length} complete
+                  </p>
+                  <div
+                    className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"
+                    role="progressbar"
+                    aria-label="Section completion"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progressPercent}
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-all"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+                <nav aria-label="Registration sections" className="space-y-1.5">
+                  {steps.map((step, index) => {
+                    const Icon = sectionIcons[step.key] || Files
+                    const progress = sectionProgress[index]
+                    const flagged = flaggedSections.has(step.sectionNumber)
+                    const incomplete = progress.total > 0 && !progress.done
+                    const active = index === stepIndex
+                    const statusLabel = getSectionStatusLabel(index)
+
+                    return (
+                      <button
+                        key={step.key}
+                        type="button"
+                        aria-current={active ? 'step' : undefined}
+                        onClick={() => openSection(index)}
+                        className={`flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition ${
+                          active
+                            ? 'bg-primary/10 text-primary ring-1 ring-primary/20'
+                            : incomplete
+                              ? 'bg-amber-50 text-amber-950 hover:bg-amber-100'
+                            : 'text-foreground hover:bg-muted'
+                        }`}
+                      >
+                        <span className={`mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg ${
+                          flagged
+                            ? 'bg-amber-100 text-amber-700'
+                            : incomplete
+                              ? 'bg-amber-100 text-amber-800'
+                            : progress.done
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-secondary text-secondary-foreground'
+                        }`}>
+                          {flagged ? (
+                            <AlertCircle size={16} aria-hidden="true" />
+                          ) : progress.done ? (
+                            <CheckCircle2 size={16} aria-hidden="true" />
+                          ) : (
+                            <Icon size={16} aria-hidden="true" />
+                          )}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold leading-5">
+                            {step.title}
+                          </span>
+                          <span className={`mt-0.5 block text-[11px] leading-4 ${
+                            flagged
+                              ? 'text-amber-700'
+                              : progress.done
+                                ? 'text-emerald-700'
+                                : 'text-muted-foreground'
+                          }`}>
+                            {statusLabel}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </nav>
+              </div>
+            </aside>
+
+            <div className="min-w-0">
+              <section
+                id="vendor-registration-current-section"
+                className="scroll-mt-6 overflow-visible rounded-3xl border border-border bg-card shadow-card"
+              >
+                <div className="border-b border-border px-5 py-6 sm:px-8">
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={returnToOverview}
+                      className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                    >
+                      <ArrowLeft size={16} /> All sections
+                    </button>
+                    <span className="ml-auto hidden rounded-full bg-muted px-3 py-1.5 text-xs font-semibold text-muted-foreground lg:inline-flex">
+                      {invitation?.template || template}
+                    </span>
+                    <div className="w-full lg:hidden">
+                      <label
+                        htmlFor="vendor-mobile-section-picker"
+                        className="mb-1.5 block text-xs font-semibold text-muted-foreground"
+                      >
+                        Jump to section
+                      </label>
+                      <Select
+                        id="vendor-mobile-section-picker"
+                        name="section"
+                        value={String(stepIndex)}
+                        options={mobileSectionOptions}
+                        onChange={(value) => openSection(Number(value))}
+                        placeholder="Choose a section"
+                        className="h-11 w-full rounded-xl border border-input bg-card px-3 text-sm shadow-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-start gap-4">
                     <div className="grid size-14 shrink-0 place-items-center rounded-2xl bg-secondary text-secondary-foreground">
                       {(() => {
@@ -1037,13 +2101,10 @@ export default function VendorAorfWizard({
                       </p>
                     </div>
                   </div>
-                  <span className="rounded-full bg-muted px-3 py-1.5 text-xs font-semibold text-muted-foreground">
-                    {invitation?.template || template}
-                  </span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="mx-auto max-w-3xl px-5 py-6 sm:px-8 sm:py-8">
+                <div className="mx-auto max-w-3xl px-5 py-6 sm:px-8 sm:py-8">
                 <p className="mb-5 text-xs text-muted-foreground" role="status">
                   {saving ? (
                     <span className="inline-flex items-center gap-2"><Save size={14} className="animate-pulse" /> Saving draft…</span>
@@ -1080,39 +2141,95 @@ export default function VendorAorfWizard({
 
                 {currentStep.key === 'documents' ? (
                   <div className="space-y-3">
+                    {documentError && (
+                      <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+                        {documentError}
+                      </p>
+                    )}
                     {requestedDocuments.map((document) => {
                       const fieldName = `requestDoc_${document.id}`
+                      const selectedFile = selectedFiles[document.id]
+                      const savedDocument = savedDocuments[fieldName]
+                      const isUploading = Boolean(uploadingDocuments[document.id])
+                      const uploadError = documentUploadErrors[document.id]
                       const fileName = selectedFiles[document.id]?.name ||
-                        savedDocuments[fieldName]?.originalName ||
-                        savedDocuments[fieldName]?.filename ||
-                        savedDocuments[fieldName] ||
+                        savedDocument?.originalName ||
+                        savedDocument?.filename ||
+                        savedDocument ||
                         ''
                       return (
                         <div key={document.id} className="rounded-2xl border border-border p-4 sm:p-5">
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 flex-1">
                               <p className="font-semibold">
                                 {document.name}<span className="ml-1 text-red-600">*</span>
                               </p>
                               <p className="mt-1 text-xs text-muted-foreground">
                                 PDF, JPG or PNG · up to 10 MB
                               </p>
+                              {fileName && (
+                                <p className="mt-2 truncate text-sm text-muted-foreground">
+                                  {fileName}
+                                </p>
+                              )}
+                              {isUploading ? (
+                                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-primary" role="status">
+                                  <Clock3 size={14} className="animate-spin" /> Uploading to cloud…
+                                </p>
+                              ) : uploadError ? (
+                                <p className="mt-2 text-xs font-semibold text-red-700" role="alert">
+                                  Upload failed: {uploadError}
+                                </p>
+                              ) : selectedFile ? (
+                                <p className="mt-2 text-xs font-semibold text-amber-700" role="status">
+                                  Pending upload
+                                </p>
+                              ) : savedDocument ? (
+                                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700" role="status">
+                                  <CheckCircle2 size={14} /> Uploaded
+                                </p>
+                              ) : null}
                             </div>
-                            {fileName && (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-                                <CheckCircle2 size={14} /> Uploaded
-                              </span>
-                            )}
+                            <div className="flex shrink-0 items-center gap-2">
+                              {(selectedFile || savedDocument) && (
+                                <button
+                                  type="button"
+                                  onClick={() => (
+                                    selectedFile
+                                      ? previewSelectedDocument(selectedFile)
+                                      : openDocument(fieldName, savedDocument)
+                                  )}
+                                  className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted"
+                                >
+                                  <Eye size={16} />
+                                  View
+                                </button>
+                              )}
+                              {uploadError && selectedFile && (
+                                <button
+                                  type="button"
+                                  disabled={isUploading}
+                                  onClick={() => uploadDocumentFile(document.id, selectedFile)}
+                                  className="rounded-xl border border-red-200 px-3 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  Retry upload
+                                </button>
+                              )}
+                              <label className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-secondary px-3 py-2.5 text-sm font-semibold text-secondary-foreground transition hover:bg-secondary/80 ${
+                                !editable || isUploading ? 'pointer-events-none opacity-50' : ''
+                              }`}>
+                                <Upload size={16} />
+                                {fileName ? 'Replace file' : 'Choose file'}
+                                <input
+                                  type="file"
+                                  accept=".pdf,.jpg,.jpeg,.png"
+                                  disabled={!editable || isUploading}
+                                  onChange={(event) => chooseFile(document.id, event)}
+                                  className="sr-only"
+                                />
+                              </label>
+                            </div>
                           </div>
-                          {fileName && (
-                            <p className="mt-3 truncate text-sm text-muted-foreground">{fileName}</p>
-                          )}
-                          <input
-                            type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
-                            onChange={(event) => chooseFile(document.id, event)}
-                            className="mt-3 block w-full text-sm file:mr-3 file:rounded-xl file:border-0 file:bg-secondary file:px-4 file:py-2.5 file:font-semibold file:text-secondary-foreground hover:file:bg-secondary/80"
-                          />
                           {errors[fieldName] && (
                             <p className="mt-2 text-xs text-red-700">{errors[fieldName]}</p>
                           )}
@@ -1126,20 +2243,40 @@ export default function VendorAorfWizard({
                     )}
                   </div>
                 ) : (
-                  <div className="grid gap-5">
+                  <div className="grid gap-5 md:grid-cols-2">
                     {currentStep.fields.map((field) => {
                       const value = formData[field.name] ?? ''
                       const required = field.required || field.requiredWhen?.(formData)
                       const className = `${inputClass} ${field.type === 'textarea' ? 'min-h-28 resize-y' : ''}`
+                      const fullWidth = ['textarea', 'checkbox'].includes(field.type) ||
+                        ['billingDiff', 'entityOther'].includes(field.name)
+                      const postalSuggestion = [postalLookup.city, postalLookup.stateRegion]
+                        .filter(Boolean)
+                        .join(', ')
+                      const enteredLocation = [formData.city, formData.stateRegion]
+                        .filter(Boolean)
+                        .join(', ')
+                      const postalSuggestionDiffers = Boolean(
+                        (postalLookup.city && normalizeLocationName(postalLookup.city) !== normalizeLocationName(formData.city)) ||
+                        (postalLookup.stateRegion && normalizeLocationName(postalLookup.stateRegion) !== normalizeLocationName(formData.stateRegion))
+                      )
+                      const postalLocationMismatch = Boolean(
+                        (postalLookup.city && formData.city && normalizeLocationName(postalLookup.city) !== normalizeLocationName(formData.city)) ||
+                        (postalLookup.stateRegion && formData.stateRegion && normalizeLocationName(postalLookup.stateRegion) !== normalizeLocationName(formData.stateRegion))
+                      )
 
                       return (
-                        <label
+                        <div
                           key={field.name}
-                          htmlFor={`vendor-${field.name}`}
-                          className="grid content-start gap-2 text-sm font-semibold"
+                          className={`grid content-start gap-2 text-sm font-semibold ${
+                            fullWidth ? 'md:col-span-2' : ''
+                          }`}
                         >
                           {field.type === 'checkbox' ? (
-                            <span className="flex items-start gap-3 rounded-2xl border border-border bg-muted/30 p-4">
+                            <label
+                              htmlFor={`vendor-${field.name}`}
+                              className="flex items-start gap-3 rounded-2xl border border-border bg-muted/30 p-4"
+                            >
                               <input
                                 id={`vendor-${field.name}`}
                                 name={field.name}
@@ -1155,27 +2292,36 @@ export default function VendorAorfWizard({
                                   <span className="mt-1 block text-xs font-normal text-red-700">{errors[field.name]}</span>
                                 )}
                               </span>
-                            </span>
+                            </label>
                           ) : (
                             <>
-                              <span>
+                              <span
+                                id={`vendor-${field.name}-label`}
+                                className="text-sm font-semibold"
+                              >
                                 {field.label}
                                 {required && <span className="ml-1 text-red-600">*</span>}
                               </span>
                               {field.type === 'select' ? (
-                                <select
+                                <Select
                                   id={`vendor-${field.name}`}
                                   name={field.name}
                                   value={value}
-                                  onChange={handleFieldChange}
+                                  onChange={(nextValue) => handleFieldChange({
+                                    target: { name: field.name, value: nextValue, type: 'select-one' },
+                                  })}
                                   className={className}
                                   required={Boolean(required)}
-                                >
-                                  <option value="">Select an option</option>
-                                  {field.options?.map((option) => (
-                                    <option key={option} value={option}>{option}</option>
-                                  ))}
-                                </select>
+                                  options={field.options || []}
+                                  placeholder={`Select ${field.label.toLowerCase()}`}
+                                  labelledBy={`vendor-${field.name}-label`}
+                                  invalid={Boolean(errors[field.name])}
+                                  allowCustom={field.isRegion}
+                                  disabled={
+                                    (field.isCountry && countriesLoading) ||
+                                    (field.isRegion && (!formData.country || regionsLoading))
+                                  }
+                                />
                               ) : field.type === 'textarea' ? (
                                 <textarea
                                   id={`vendor-${field.name}`}
@@ -1194,18 +2340,116 @@ export default function VendorAorfWizard({
                                   type={field.type || 'text'}
                                   value={value}
                                   onChange={handleFieldChange}
+                                  onBlur={
+                                    field.name === 'postalCode'
+                                      ? lookupPostalCode
+                                      : field.name === 'ifsc'
+                                        ? (event) => lookupIfsc(event.currentTarget.value)
+                                        : undefined
+                                  }
                                   placeholder={field.placeholder || ''}
                                   readOnly={field.readOnly || false}
+                                  disabled={['city', 'stateRegion'].includes(field.name) && !formData.country}
+                                  maxLength={field.name === 'ifsc' ? 22 : undefined}
+                                  autoCapitalize={field.name === 'ifsc' ? 'characters' : undefined}
+                                  aria-invalid={Boolean(errors[field.name])}
                                   className={className}
                                   required={Boolean(required)}
                                 />
                               )}
-                              {errors[field.name] && (
+                              {field.isCountry && countriesLoading && (
+                                <span className="text-xs font-normal text-muted-foreground" role="status">
+                                  Loading country and calling-code data…
+                                </span>
+                              )}
+                              {field.isCountry && countriesError && (
+                                <span className="text-xs font-normal text-red-700" role="alert">
+                                  {countriesError} Refresh the page to try again.
+                                </span>
+                              )}
+                              {field.isRegion && regionsLoading && (
+                                <span className="text-xs font-normal text-muted-foreground" role="status">
+                                  Loading states and regions…
+                                </span>
+                              )}
+                              {field.isRegion && regionsError && (
+                                <span className="text-xs font-normal text-amber-700" role="status">
+                                  {regionsError}
+                                </span>
+                              )}
+                              {['city', 'stateRegion'].includes(field.name) && !formData.country && (
+                                <span className="text-xs font-normal text-muted-foreground">
+                                  Select a country before entering the {field.label.toLowerCase()}.
+                                </span>
+                              )}
+                              {field.name === 'postalCode' && postalLookup.message && (
+                                postalLookup.status === 'success' ? (
+                                  <div
+                                    className={`flex flex-col gap-2 rounded-xl border p-3 text-xs font-normal sm:flex-row sm:items-center sm:justify-between ${
+                                      postalLocationMismatch
+                                        ? 'border-amber-300 bg-amber-50 text-amber-950'
+                                        : 'border-sky-200 bg-sky-50 text-sky-950'
+                                    }`}
+                                    role="status"
+                                  >
+                                    <span>
+                                      {postalLocationMismatch
+                                        ? `This postal code maps to ${postalSuggestion}, but the entered location is ${enteredLocation}. Use the suggested location?`
+                                        : postalSuggestionDiffers
+                                          ? `This postal code maps to ${postalSuggestion}. Add this location to the address?`
+                                          : `Postal code location matches the entered address: ${postalSuggestion}.`}
+                                    </span>
+                                    {postalSuggestionDiffers && (
+                                      <button
+                                        type="button"
+                                        onClick={applyPostalSuggestion}
+                                        className="self-start rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-800 sm:self-center"
+                                      >
+                                        OK
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <p
+                                    className={`rounded-xl border px-3 py-2 text-xs font-normal ${
+                                      ['error', 'not-found'].includes(postalLookup.status)
+                                        ? 'border-amber-300 bg-amber-50 text-amber-950'
+                                        : postalLookup.status === 'applied'
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                                          : 'border-border bg-muted/40 text-muted-foreground'
+                                    }`}
+                                    role={['error', 'not-found'].includes(postalLookup.status) ? 'alert' : 'status'}
+                                  >
+                                    {postalLookup.message}
+                                  </p>
+                                )
+                              )}
+                              {field.name === 'ifsc' &&
+                                ifscLookup.message &&
+                                ifscLookup.message !== errors.ifsc && (
+                                <span
+                                  className={`text-xs font-normal ${
+                                    ifscLookup.status === 'error' || ifscLookup.status === 'invalid'
+                                      ? 'text-red-700'
+                                      : ifscLookup.status === 'success'
+                                        ? 'text-emerald-700'
+                                        : 'text-muted-foreground'
+                                  }`}
+                                  role="status"
+                                >
+                                  {ifscLookup.message}
+                                </span>
+                              )}
+                              {errors[field.name] && !(
+                                field.name === 'ifsc' &&
+                                ifscLookup.status === 'success' &&
+                                ifscLookup.code === normalizeIfsc(value)
+                              ) && (
                                 <span className="text-xs font-normal text-red-700">{errors[field.name]}</span>
                               )}
                             </>
                           )}
-                        </label>
+                        </div>
                       )
                     })}
                   </div>
@@ -1217,15 +2461,8 @@ export default function VendorAorfWizard({
                   </p>
                 )}
 
-                <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
-                  <button
-                    type="button"
-                    onClick={() => setShowOverview(true)}
-                    className="inline-flex items-center gap-2 rounded-xl px-2 py-2.5 text-sm font-semibold text-muted-foreground transition hover:text-foreground"
-                  >
-                    <ArrowLeft size={16} /> All sections
-                  </button>
-                  <div className="flex flex-wrap items-center justify-end gap-2">
+                <div className="mt-8 flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center justify-start gap-2">
                     <button
                       type="button"
                       disabled={stepIndex === 0 || saving || submitting}
@@ -1236,24 +2473,54 @@ export default function VendorAorfWizard({
                     </button>
                     <button
                       type="button"
-                      disabled={saving || submitting}
+                      disabled={saving || submitting || hasUploadingDocuments}
                       onClick={handleManualSave}
                       className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-3 text-sm font-semibold transition hover:bg-muted disabled:opacity-50"
                     >
                       <Save size={16} /> Save draft
                     </button>
+                  </div>
+                  <div className="ml-auto flex flex-col items-end gap-2">
+                    {stepIndex === steps.length - 1 && !canSubmitRegistration && (
+                      <p
+                        id="submit-registration-requirements"
+                        className="max-w-sm text-right text-xs text-amber-800"
+                        role="status"
+                      >
+                        Complete all mandatory fields and documents to enable submission.
+                      </p>
+                    )}
                     <button
                       type="button"
-                      disabled={saving || submitting}
+                      disabled={saving || submitting || hasUploadingDocuments}
+                      aria-disabled={
+                        stepIndex === steps.length - 1 && !canSubmitRegistration
+                      }
+                      aria-describedby={
+                        stepIndex === steps.length - 1 && !canSubmitRegistration
+                          ? 'submit-registration-requirements'
+                          : undefined
+                      }
                       onClick={handleContinue}
-                      className="aorf-primary-button inline-flex items-center gap-2"
+                      className={`aorf-primary-button inline-flex items-center gap-2 ${
+                        stepIndex === steps.length - 1 && !canSubmitRegistration
+                          ? '!cursor-not-allowed !bg-muted !text-muted-foreground hover:!bg-muted'
+                          : ''
+                      }`}
+                      title={
+                        stepIndex === steps.length - 1 && !canSubmitRegistration
+                          ? 'Complete all mandatory fields and documents to submit.'
+                          : undefined
+                      }
                     >
-                      {saving || submitting
-                        ? 'Please wait…'
+                      {hasUploadingDocuments
+                        ? 'Uploading document…'
+                        : saving || submitting
+                          ? 'Please wait…'
                         : stepIndex === steps.length - 1
                           ? 'Submit registration'
                           : 'Continue'}
-                      {!saving && !submitting && (
+                      {!saving && !submitting && !hasUploadingDocuments && (
                         stepIndex === steps.length - 1
                           ? <Check size={16} />
                           : <ArrowRight size={16} />
@@ -1261,14 +2528,83 @@ export default function VendorAorfWizard({
                     </button>
                   </div>
                 </div>
-              </div>
-            </section>
+                </div>
+              </section>
+            </div>
           </div>
         )}
       </main>
       <footer className="pb-6 text-center text-xs text-muted-foreground">
         © Dynamic Mavens Consultancy LLP · Technology in everyday
       </footer>
+      {previewDocument && (
+        <DocumentPreview
+          document={previewDocument}
+          accessToken={registrationToken}
+          onClose={() => setPreviewDocument(null)}
+        />
+      )}
+      {submitBlockedOpen && (
+        <div
+          className="fixed inset-0 z-[9990] flex items-center justify-center bg-slate-950/55 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setSubmitBlockedOpen(false)
+            }
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="submit-blocked-title"
+            aria-describedby="submit-blocked-description"
+            className="w-full max-w-2xl rounded-2xl border border-border bg-card p-5 text-foreground shadow-2xl sm:p-6"
+          >
+            <h2 id="submit-blocked-title" className="text-lg font-bold">
+              Complete the required items first
+            </h2>
+            <p id="submit-blocked-description" className="mt-2 text-sm text-muted-foreground">
+              Registration cannot be submitted until every mandatory field and document is complete.
+              The sections below are highlighted until their required items are filled.
+            </p>
+            <div className="mt-4 max-h-[50vh] space-y-3 overflow-y-auto pr-1">
+              {incompleteSections.map((section) => (
+                <div
+                  key={section.step.key}
+                  className="rounded-xl border border-amber-300 bg-amber-50/70 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-amber-950">
+                      Section {String(section.step.sectionNumber).padStart(2, '0')} · {section.step.title}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => openSection(section.index)}
+                      className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                    >
+                      Go to section
+                    </button>
+                  </div>
+                  <ul className="mt-2 list-inside list-disc space-y-1 text-xs text-amber-950">
+                    {section.missingItems.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSubmitBlockedOpen(false)}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+              >
+                Close
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

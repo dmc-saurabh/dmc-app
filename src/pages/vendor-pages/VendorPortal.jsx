@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import LogoutConfirmDialog from '../../components/common/LogoutConfirmDialog'
 import {
   ArrowDown,
   ArrowLeft,
@@ -21,6 +22,7 @@ import {
   clearVendorSession,
   readVendorSession,
 } from '../../config/vendorSession'
+import { authenticatedFetch } from '../../config/authenticatedFetch'
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
@@ -144,6 +146,7 @@ export default function VendorPortal() {
   const [initialStep, setInitialStep] = useState(0)
   const [submissionComplete, setSubmissionComplete] = useState(false)
   const [submissionNotification, setSubmissionNotification] = useState(null)
+  const [logoutDialogOpen, setLogoutDialogOpen] = useState(false)
 
   useEffect(() => {
     if (!session) {
@@ -155,7 +158,7 @@ export default function VendorPortal() {
     const loadInvitations = async () => {
       try {
         setLoading(true)
-        const response = await fetch(`${API_BASE_URL}/vendor/auth/invitations`, {
+        const response = await authenticatedFetch(`${API_BASE_URL}/vendor/auth/invitations`, {
           headers: { Authorization: `Bearer ${session.accessToken}` },
           signal: controller.signal,
         })
@@ -191,6 +194,11 @@ export default function VendorPortal() {
   )
 
   const handleLogout = () => {
+    setLogoutDialogOpen(true)
+  }
+
+  const confirmLogout = () => {
+    setLogoutDialogOpen(false)
     clearVendorSession()
     setSession(null)
     navigate('/vendor/login', { replace: true })
@@ -316,7 +324,10 @@ export default function VendorPortal() {
                     <span className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-end">
                       <StatusBadge status={item.status} />
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
-                        {item.accessToken ? 'Continue' : 'View'}
+                        {item.accessToken &&
+                        ['Pending', 'In Process', 'OTP Verified', 'Correction Required'].includes(item.status)
+                          ? 'Continue'
+                          : 'View'}
                         <ArrowRight size={15} className="transition group-hover:translate-x-1" />
                       </span>
                     </span>
@@ -420,7 +431,10 @@ export default function VendorPortal() {
                 >
                   {invitation.status === 'Correction Required'
                     ? 'Review and correct registration'
-                    : 'Start / continue registration'}
+                    : ['Under Review', 'Completed', 'Rejected', 'ERP Pending', 'ERP Failed', 'Vendor Created']
+                      .includes(invitation.status)
+                      ? 'View submitted registration'
+                      : 'Start / continue registration'}
                   <ArrowRight size={15} />
                 </button>
               ) : (
@@ -455,7 +469,7 @@ export default function VendorPortal() {
                     setShowWizard(false)
                     setInvitations((previous) => previous.map((item) => (
                       item.id === invitation.id
-                        ? { ...item, status: 'Under Review', accessToken: '' }
+                        ? { ...item, status: 'Under Review' }
                         : item
                     )))
                   }}
@@ -465,6 +479,12 @@ export default function VendorPortal() {
           </div>
         )}
       </main>
+      <LogoutConfirmDialog
+        open={logoutDialogOpen}
+        accountLabel="vendor portal"
+        onCancel={() => setLogoutDialogOpen(false)}
+        onConfirm={confirmLogout}
+      />
     </div>
   )
 }
