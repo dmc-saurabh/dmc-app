@@ -1667,6 +1667,15 @@ export default function VendorRegistration() {
     const documents = (requestDocumentOptions[dialogInvite.template] || [])
       .filter((document) => document.mandatory ||
         isDocumentRequiredForInvite(dialogInvite, document.id))
+    const awaitingVendorResubmission =
+      dialogInvite.status === 'Correction Required'
+    const vendorHasNotSubmitted = [
+      'Pending',
+      'In Process',
+      'OTP Verified',
+      'Expired',
+    ].includes(dialogInvite.status)
+    const documentsNotSubmitted = awaitingVendorResubmission || vendorHasNotSubmitted
 
     return (
       <section className="rounded-2xl border border-border bg-card p-5 shadow-card">
@@ -1679,13 +1688,24 @@ export default function VendorRegistration() {
               (item) => item.id === documentKey
             )
             const uploaded = Boolean(uploadedDocument)
+            const missingLabel = awaitingVendorResubmission
+              ? 'Awaiting vendor resubmission'
+              : vendorHasNotSubmitted
+                ? 'Not submitted yet'
+                : 'Missing'
 
             return (
               <li className="flex items-center justify-between gap-3 border-b border-border py-2 last:border-0" key={document.id}>
                 <span className="min-w-0">
                   <span className="block font-medium">{document.name}</span>
-                  <span className={`block text-xs ${uploaded ? 'text-emerald-700' : 'text-destructive'}`}>
-                    {uploaded ? 'Uploaded' : 'Missing'}
+                  <span className={`block text-xs ${
+                    uploaded
+                      ? 'text-emerald-700'
+                      : documentsNotSubmitted
+                        ? 'text-muted-foreground'
+                        : 'text-destructive'
+                  }`}>
+                    {uploaded ? 'Uploaded' : missingLabel}
                     {selected && !document.mandatory ? ' · Requested' : ''}
                   </span>
                 </span>
@@ -2130,7 +2150,45 @@ export default function VendorRegistration() {
 
                 {!inviteId && renderRequestedDocuments()}
 
-                {dialogInvite.reviewNotes && (
+                {dialogInvite.status === 'Correction Required' ? (
+                  <section className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                    <h3 className="font-semibold">Correction request sent · Awaiting vendor resubmission</h3>
+                    <p className="mt-1 leading-6">
+                      The vendor can update the requested details through the secure link. Their revised registration and documents will be available here after they submit for review.
+                    </p>
+                    {dialogInvite.reviewNotes && (
+                      <div className="mt-3 rounded-lg bg-white/70 p-3">
+                        <strong className="block text-xs uppercase tracking-wide">General feedback</strong>
+                        <p className="mt-1 whitespace-pre-line">{dialogInvite.reviewNotes}</p>
+                      </div>
+                    )}
+                    {dialogInvite.corrections.filter((correction) =>
+                      correction.status === 'open'
+                    ).length > 0 && (
+                      <div className="mt-3">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide">
+                          Requested corrections
+                        </h4>
+                        <ul className="mt-2 space-y-2">
+                          {dialogInvite.corrections
+                            .filter((correction) => correction.status === 'open')
+                            .map((correction) => (
+                              <li
+                                key={correction._id || `${correction.fieldKey}-${correction.revision}`}
+                                className="rounded-lg border border-amber-200 bg-white/70 p-3"
+                              >
+                                <p className="font-semibold">{correction.label}</p>
+                                <p className="mt-0.5 text-xs text-amber-900/80">
+                                  Section {correction.step} · {correction.category}
+                                </p>
+                                <p className="mt-1 whitespace-pre-line">{correction.comment}</p>
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
+                    )}
+                  </section>
+                ) : dialogInvite.reviewNotes && (
                   <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
                     <strong>Latest review note:</strong> {dialogInvite.reviewNotes}
                   </div>
@@ -2217,9 +2275,18 @@ export default function VendorRegistration() {
                       </>
                     )
                 ) : (
-                  <p className="text-sm text-muted-foreground">
-                    No registration data was returned by the API.
-                  </p>
+                  dialogInvite.status === 'Correction Required' ? (
+                    <div className="rounded-xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
+                      <p className="font-semibold text-foreground">Updated details are not available yet.</p>
+                      <p className="mt-1 leading-6">
+                        Registration details and document uploads will appear here after the vendor resubmits the requested corrections for review.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      No registration data was returned by the API.
+                    </p>
+                  )
                 )}
 
                 {inviteId && renderRequestedDocuments()}
